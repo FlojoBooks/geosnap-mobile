@@ -1310,4 +1310,42 @@ pre {
   cursor: pointer;
 }
 
+/* Floor layer controls on map */
+.floor-layers-bar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.floor-layer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  border-radius: 9999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+.floor-layer-chip:hover {
+  border-color: var(--text);
+  color: var(--text);
+}
+.floor-layer-chip.active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+.floor-layer-chip .chip-count {
+  font-size: 0.7rem;
+  opacity: 0.85;
+}
+
 

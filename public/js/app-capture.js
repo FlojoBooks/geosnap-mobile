@@ -60,7 +60,6 @@ async function captureCurrent() {
     const savedType = state.mode;
     const savedCam = Number($('camera-number').value || 1);
     const savedPhoto = await uploadPhoto(blob);
-    if (savedType === 'beeld') promptForCone(savedPhoto);
     advanceWorkflow(savedType, savedCam);
     if (state.mode === 'beeld') refreshUnvFrame(false);
   } catch (err) {
@@ -355,6 +354,8 @@ function finishSpecialQuestion(photo) {
 
 function advanceWorkflow(savedType, savedCam) {
   if (savedType === 'beeld') {
+    // Stap 1 voltooid: beeldfoto is gemaakt
+    // Als de locatiefoto er toevallig al is (bv. retake): ga door naar stap 3 (cone plaatsen)
     if (hasLocationPhotoForCamera(savedCam)) {
       state.workflowGate = {
         completedCam: Number(savedCam),
@@ -362,20 +363,37 @@ function advanceWorkflow(savedType, savedCam) {
       };
       state.missingImageGate = null;
       state.missingImageModalOpen = false;
+      const beeldPhoto = state.photos.find(p => p.type === 'beeld' && Number(p.camera_number) === Number(savedCam));
+      if (beeldPhoto) {
+        promptForCone(beeldPhoto);
+        showToast(`Beeldfoto vastgelegd. Plaats nu de positie van de cone op de kaart (stap 3/3).`);
+      } else {
+        openWorkflowModal();
+      }
+      return;
     }
+    // Stap 2: vraag nu de locatiefoto
     setMode('locatie');
-    showToast(`CAM-${padCam(savedCam)} beeld vastgelegd. Stel de cone in en neem daarna locatie.`);
+    showToast(`CAM-${padCam(savedCam)} beeldfoto vastgelegd (stap 1/3). Maak nu de locatiefoto (stap 2/3).`);
     return;
   }
+  // savedType === 'locatie'
   if (!hasImagePhotoForCamera(savedCam)) {
     openMissingImageModal(savedCam);
     return;
   }
+  // Stap 2 voltooid en beeldfoto aanwezig: nu Stap 3: positie van cone op de kaart plaatsen!
   state.workflowGate = {
     completedCam: Number(savedCam),
     nextCam: Number(savedCam) + 1
   };
-  openWorkflowModal();
+  const beeldPhoto = state.photos.find(p => p.type === 'beeld' && Number(p.camera_number) === Number(savedCam));
+  if (beeldPhoto) {
+    promptForCone(beeldPhoto);
+    showToast(`Locatiefoto vastgelegd (stap 2/3). Plaats nu de positie van de cone op de kaart (stap 3/3).`);
+  } else {
+    openWorkflowModal();
+  }
 }
 
 function hasImagePhotoForCamera(cameraNumber) {
@@ -431,6 +449,26 @@ function promptForCone(photo) {
   if (!photo || photo.type !== 'beeld') return;
   state.pendingConePhotoId = photo.id;
   state.selectedPhotoId = photo.id;
+
+  // Make sure photo has GPS position so marker is on map
+  if (photo.latitude == null || photo.longitude == null) {
+    if (state.gps.latitude != null) {
+      photo.latitude = state.gps.latitude;
+      photo.longitude = state.gps.longitude;
+      updatePhoto(photo.id, { latitude: photo.latitude, longitude: photo.longitude }).catch(console.error);
+    } else if (state.map) {
+      const c = state.map.getCenter();
+      photo.latitude = c.lat;
+      photo.longitude = c.lng;
+      updatePhoto(photo.id, { latitude: photo.latitude, longitude: photo.longitude }).catch(console.error);
+    }
+  }
+
+  // Ensure floor layer is active so cone is visible!
+  if (photo.floor && state.activeFloorLayers && !state.activeFloorLayers.has(photo.floor)) {
+    state.activeFloorLayers.add(photo.floor);
+  }
+
   renderMap();
   selectMapPhoto(photo.id);
   updateWorkflowStatus();
@@ -452,6 +490,9 @@ function closeConeOverlay() {
   mapSection?.classList.remove('cone-overlay');
   document.body.classList.remove('modal-open');
   setTimeout(() => state.map?.invalidateSize(), 80);
+  if (state.workflowGate) {
+    openWorkflowModal();
+  }
 }
 
 function openWorkflowModal() {
@@ -560,11 +601,17 @@ function updateWorkflowStatus() {
   const cam = Number($('camera-number')?.value || 1);
   const hasLoc = state.photos.some(p => Number(p.camera_number) === cam && p.type === 'locatie');
   const hasImg = state.photos.some(p => Number(p.camera_number) === cam && p.type === 'beeld');
-  const current = state.mode === 'beeld' ? 'Beeld' : 'Locatie';
-  const complete = hasLoc && hasImg ? ' compleet' : '';
   const pending = state.pendingConePhotoId ? state.photos.find(p => p.id === state.pendingConePhotoId) : null;
-  const coneText = pending ? ` | Cone CAM-${padCam(pending.camera_number)} instellen` : '';
-  el.textContent = `Volgende stap: CAM-${padCam(cam)} ${current}${complete}${coneText}`;
+
+  if (pending) {
+    el.textContent = `Stap 3/3: Cone CAM-${padCam(pending.camera_number)} op kaart plaatsen`;
+  } else if (!hasImg) {
+    el.textContent = `Stap 1/3: CAM-${padCam(cam)} Beeldfoto maken`;
+  } else if (!hasLoc) {
+    el.textContent = `Stap 2/3: CAM-${padCam(cam)} Locatiefoto maken`;
+  } else {
+    el.textContent = `CAM-${padCam(cam)} compleet`;
+  }
 }
 
 function padCam(value) {

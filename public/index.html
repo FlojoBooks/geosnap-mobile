@@ -122,7 +122,7 @@
             <div class="panel-title">Kaart & camera cones</div>
             <p id="map-status" class="muted">Open een sessie met beeldfoto's om camera's te plaatsen.</p>
           </div>
-          <div style="display: flex; gap: 8px; align-items: center;">
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
             <select id="map-floor-select" style="height: 36px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); font-size: 0.8rem; min-width: 120px;">
               <option value="all">Alle verdiepingen</option>
             </select>
@@ -130,6 +130,7 @@
           </div>
           <button id="btn-close-cone-overlay" class="secondary cone-overlay-close" type="button">Later</button>
         </div>
+        <div id="map-floor-layers-bar" class="floor-layers-bar" style="padding: 0 16px 8px 16px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;"></div>
         <div class="map-layout">
           <div id="camera-map" class="camera-map"></div>
           <div class="panel map-controls">
@@ -208,14 +209,17 @@
       <button id="btn-close-menu" class="secondary" type="button">Sluit</button>
     </div>
 
-     <section class="drawer-section" style="border-bottom: 1px solid var(--line); padding-bottom: 15px; margin-bottom: 15px; display: none;">
+     <section class="drawer-section" style="border-bottom: 1px solid var(--line); padding-bottom: 15px; margin-bottom: 15px;">
        <button id="btn-show-clients" class="wide" style="font-weight: 600;" type="button">👥 Klanten & Tarieven</button>
      </section>
  
      <section class="drawer-section">
        <div class="panel-title">Nieuwe sessie</div>
        <label style="font-size: 0.8rem; font-weight: 600; display: block; margin-bottom: 4px;">Klant</label>
-       <input id="session-client-id" placeholder="Klantnaam" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); margin-bottom: 8px;" />
+       <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+         <select id="session-client-id" style="flex: 1; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); font-size: 0.85rem;"></select>
+         <button id="btn-quick-add-client-drawer" class="secondary" type="button" title="Nieuwe klant toevoegen" style="min-width: 40px; padding: 0 10px; font-weight: bold; font-size: 1.1rem; line-height: 1;">+</button>
+       </div>
        <input id="session-name" placeholder="Sessienaam" value="UNV test" />
        <input id="session-location" placeholder="Locatie" />
        <input id="session-surveyor" placeholder="Schouwer" value="CHS" />
@@ -283,7 +287,10 @@
       </div>
        <div class="modal-body">
          <label style="font-size: 0.8rem; font-weight: 600; display: block; margin-bottom: 4px;">Klant</label>
-         <input id="modal-session-client-id" placeholder="Klantnaam" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); margin-bottom: 8px;" />
+         <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+           <select id="modal-session-client-id" style="flex: 1; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); font-size: 0.85rem;"></select>
+           <button id="btn-quick-add-client-modal" class="secondary" type="button" title="Nieuwe klant toevoegen" style="min-width: 40px; padding: 0 10px; font-weight: bold; font-size: 1.1rem; line-height: 1;">+</button>
+         </div>
          <input id="modal-session-name" placeholder="Sessienaam" value="UNV test" />
          <input id="modal-session-location" placeholder="Locatie" />
          <input id="modal-session-surveyor" placeholder="Schouwer" value="CHS" />
@@ -296,13 +303,37 @@
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="note-modal-title">
       <div class="modal-head">
         <div>
-          <p class="eyebrow">Opmerking</p>
-          <h2 id="note-modal-title">Opmerking toevoegen</h2>
+          <p class="eyebrow">Foto bewerken</p>
+          <h2 id="note-modal-title">Verdieping & opmerking</h2>
         </div>
         <button id="btn-close-note-modal" class="secondary" type="button">Sluit</button>
       </div>
       <div class="modal-body">
         <p id="note-photo-label" class="muted">Geen foto geselecteerd</p>
+        <label style="font-weight: 600; font-size: 0.82rem; margin-top: 4px;">Verdieping</label>
+        <select id="note-photo-floor" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); margin-bottom: 8px;">
+          <option value="Begane grond">Begane grond</option>
+          <option value="1e verdieping">1e verdieping</option>
+          <option value="2e verdieping">2e verdieping</option>
+          <option value="3e verdieping">3e verdieping</option>
+          <option value="4e verdieping">4e verdieping</option>
+          <option value="5e verdieping">5e verdieping</option>
+          <option value="6e verdieping">6e verdieping</option>
+          <option value="7e verdieping">7e verdieping</option>
+          <option value="8e verdieping">8e verdieping</option>
+          <option value="9e verdieping">9e verdieping</option>
+          <option value="10e verdieping">10e verdieping</option>
+          <option value="11e verdieping">11e verdieping</option>
+          <option value="12e verdieping">12e verdieping</option>
+          <option value="13e verdieping">13e verdieping</option>
+          <option value="14e verdieping">14e verdieping</option>
+          <option value="15e verdieping">15e verdieping</option>
+          <option value="16e verdieping">16e verdieping</option>
+          <option value="17e verdieping">17e verdieping</option>
+          <option value="18e verdieping">18e verdieping</option>
+          <option value="19e verdieping">19e verdieping</option>
+          <option value="20e verdieping">20e verdieping</option>
+        </select>
         <div id="note-cable-container" style="margin-bottom: 12px; display: none; flex-direction: column; gap: 8px;">
           <label style="font-weight: 600; font-size: 0.82rem;">Type kabelmontage</label>
           <select id="note-cable-type" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text);"></select>
@@ -312,16 +343,19 @@
           <select id="note-connected-to" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text);"></select>
         </div>
         <textarea id="photo-note" rows="5" placeholder="Typ hier de opmerking"></textarea>
-        <button id="btn-save-note" type="button">Opmerking opslaan</button>
+        <button id="btn-save-note" type="button">Gegevens opslaan</button>
       </div>
     </section>
   </div>
 
   <div id="photo-viewer-modal" class="modal-backdrop photo-viewer-backdrop">
     <section class="photo-viewer-modal" role="dialog" aria-modal="true" aria-labelledby="photo-viewer-title">
-      <div class="photo-viewer-head">
+      <div class="photo-viewer-head" style="display: flex; justify-content: space-between; align-items: center;">
         <h2 id="photo-viewer-title">Foto</h2>
-        <button id="btn-close-photo-viewer" class="secondary" type="button">Sluit</button>
+        <div style="display: flex; gap: 8px;">
+          <button id="btn-viewer-edit-photo" class="secondary" type="button">✏️ Verdieping & info</button>
+          <button id="btn-close-photo-viewer" class="secondary" type="button">Sluit</button>
+        </div>
       </div>
       <img id="photo-viewer-image" alt="Volledig scherm foto" />
     </section>

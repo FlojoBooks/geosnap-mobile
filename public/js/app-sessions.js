@@ -104,6 +104,7 @@ async function openSessionById(id) {
   renderMap();
   updateWorkflowStatus();
   updateSwitchButtonVisibility();
+  if (typeof populateSessionClientSelects === 'function') populateSessionClientSelects(state.session.client_id);
   await loadSessions(state.session.id);
   closeDrawer();
   showToast('Sessie geopend');

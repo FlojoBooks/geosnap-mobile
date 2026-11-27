@@ -73,69 +73,71 @@ function renderMap() {
   state.mapItems.forEach(item => item.remove());
   state.mapItems = [];
 
+  const allMapPhotos = state.photos.filter(photo => 
+    photo.latitude != null && photo.longitude != null &&
+    (photo.type === 'beeld' || photo.special_kind === 'parking' || photo.special_kind === 'central' || (photo.special_kind && photo.special_kind.startsWith('switch_')))
+  );
+
   const uniqueFloors = Array.from(
-    new Set(
-      state.photos
-        .filter(photo => photo.floor)
-        .map(photo => photo.floor)
-    )
+    new Set(allMapPhotos.map(p => p.floor || 'Begane grond'))
   ).sort();
-  
+
+  if (!state.activeFloorLayers || !state.activeFloorLayers.size) {
+    state.activeFloorLayers = new Set(uniqueFloors.length ? uniqueFloors : ['Begane grond']);
+  }
+
+  // Clear previous layer groups and controls
+  if (state.floorLayerGroups) {
+    Object.values(state.floorLayerGroups).forEach(group => {
+      if (state.map.hasLayer(group)) state.map.removeLayer(group);
+      group.clearLayers();
+    });
+  }
+  state.floorLayerGroups = {};
+  if (state.mapLayerControl) {
+    state.map.removeControl(state.mapLayerControl);
+    state.mapLayerControl = null;
+  }
+
+  // Create an L.layerGroup per floor
+  uniqueFloors.forEach(floor => {
+    state.floorLayerGroups[floor] = L.layerGroup();
+  });
+
+  // Populate map-floor-select dropdown
   const floorSelect = $('map-floor-select');
   if (floorSelect) {
-    const currentVal = state.mapFloorFilter || 'all';
     let html = '<option value="all">Alle verdiepingen</option>';
     uniqueFloors.forEach(f => {
       html += `<option value="${f}">${f}</option>`;
     });
     floorSelect.innerHTML = html;
-    floorSelect.value = currentVal;
-    if (floorSelect.value !== currentVal) {
+    if (state.activeFloorLayers.size === uniqueFloors.length && uniqueFloors.length > 0) {
       floorSelect.value = 'all';
-      state.mapFloorFilter = 'all';
+    } else if (state.activeFloorLayers.size === 1) {
+      floorSelect.value = Array.from(state.activeFloorLayers)[0];
+    } else {
+      floorSelect.value = 'all';
     }
   }
 
-  const activeFloor = state.mapFloorFilter || 'all';
+  const cameraPhotos = allMapPhotos.filter(p => p.type === 'beeld');
+  const parkingPhotos = allMapPhotos.filter(p => p.special_kind === 'parking');
+  const centralPhotos = allMapPhotos.filter(p => p.special_kind === 'central');
+  const switchPhotos = allMapPhotos.filter(p => p.special_kind && p.special_kind.startsWith('switch_'));
 
-  const cameraPhotos = state.photos.filter(photo => 
-    photo.type === 'beeld' && 
-    photo.latitude != null && 
-    photo.longitude != null &&
-    (activeFloor === 'all' || photo.floor === activeFloor)
-  );
-  
-  const parkingPhotos = state.photos.filter(photo => 
-    photo.special_kind === 'parking' && 
-    photo.latitude != null && 
-    photo.longitude != null &&
-    (activeFloor === 'all' || photo.floor === activeFloor || (!photo.floor && activeFloor === 'BG'))
-  );
-  
-  const centralPhotos = state.photos.filter(photo => 
-    photo.special_kind === 'central' && 
-    photo.latitude != null && 
-    photo.longitude != null &&
-    (activeFloor === 'all' || photo.floor === activeFloor || (!photo.floor && activeFloor === 'BG'))
-  );
-
-  const switchPhotos = state.photos.filter(photo => 
-    photo.special_kind && photo.special_kind.startsWith('switch_') && 
-    photo.latitude != null && 
-    photo.longitude != null &&
-    (activeFloor === 'all' || photo.floor === activeFloor || (!photo.floor && activeFloor === 'BG'))
-  );
-
-  if (!cameraPhotos.length && !parkingPhotos.length && !centralPhotos.length && !switchPhotos.length) {
+  if (!allMapPhotos.length) {
     if (state.gps.latitude != null) {
       centerMapOnGps(state.gps.latitude, state.gps.longitude, state.gps.accuracy);
     } else {
       $('map-status').textContent = 'GPS zoeken voor kaartlocatie.';
     }
     $('selected-camera').textContent = 'Geen camera geselecteerd';
+    renderFloorLayersBar(uniqueFloors, allMapPhotos);
     updateConePrompt();
     return;
   }
+
   const pending = state.pendingConePhotoId ? state.photos.find(photo => photo.id === state.pendingConePhotoId) : null;
   const pendingParking = state.pendingParkingPhotoId ? state.photos.find(photo => photo.id === state.pendingParkingPhotoId) : null;
   const pendingCentral = state.pendingCentralPhotoId ? state.photos.find(photo => photo.id === state.pendingCentralPhotoId) : null;
@@ -148,29 +150,181 @@ function renderMap() {
     ? `${cameraPhotos.length} camera's op kaart. Alleen CAM-${padCam(pending.camera_number)} is nu bewerkbaar.`
     : `${cameraPhotos.length} camera's, ${parkingPhotos.length} parkeerpunt(en), ${centralPhotos.length} centrale en ${switchPhotos.length} switch(es) op kaart. Sleep markers om posities te corrigeren.`;
 
-  const bounds = [];
+  // Add all items into their respective floor layer group
   cameraPhotos.forEach(photo => {
-    addCameraToMap(photo);
-    bounds.push([photo.latitude, photo.longitude]);
+    const floor = photo.floor || 'Begane grond';
+    addCameraToMap(photo, state.floorLayerGroups[floor]);
   });
   parkingPhotos.forEach(photo => {
-    addSpecialMarkerToMap(photo);
-    bounds.push([photo.latitude, photo.longitude]);
+    const floor = photo.floor || 'Begane grond';
+    addSpecialMarkerToMap(photo, state.floorLayerGroups[floor]);
   });
   centralPhotos.forEach(photo => {
-    addSpecialMarkerToMap(photo);
-    bounds.push([photo.latitude, photo.longitude]);
+    const floor = photo.floor || 'Begane grond';
+    addSpecialMarkerToMap(photo, state.floorLayerGroups[floor]);
   });
   switchPhotos.forEach(photo => {
-    addSpecialMarkerToMap(photo);
-    bounds.push([photo.latitude, photo.longitude]);
+    const floor = photo.floor || 'Begane grond';
+    addSpecialMarkerToMap(photo, state.floorLayerGroups[floor]);
   });
+
+  // Attach active layer groups to map and compute visible bounds
+  const bounds = [];
+  uniqueFloors.forEach(floor => {
+    const group = state.floorLayerGroups[floor];
+    if (state.activeFloorLayers.has(floor)) {
+      group.addTo(state.map);
+      allMapPhotos.filter(p => (p.floor || 'Begane grond') === floor).forEach(p => {
+        bounds.push([p.latitude, p.longitude]);
+      });
+    }
+  });
+
+  // Add Leaflet layer control on map
+  if (uniqueFloors.length > 0) {
+    const overlayLayers = {};
+    uniqueFloors.forEach(f => {
+      overlayLayers[`Verdieping: ${f}`] = state.floorLayerGroups[f];
+    });
+    state.mapLayerControl = L.control.layers(null, overlayLayers, { collapsed: true, position: 'topright' }).addTo(state.map);
+  }
+
+  // Render quick interactive floor chips bar
+  renderFloorLayersBar(uniqueFloors, allMapPhotos);
+
   if (bounds.length) state.map.fitBounds(bounds, { padding: [30, 30], maxZoom: 19 });
   setTimeout(() => state.map.invalidateSize(), 80);
   updateConePrompt();
 }
 
-function addCameraToMap(photo) {
+function renderFloorLayersBar(floors, allPhotos) {
+  const bar = $('map-floor-layers-bar');
+  if (!bar) return;
+  const photos = allPhotos || state.photos.filter(photo => 
+    photo.latitude != null && photo.longitude != null &&
+    (photo.type === 'beeld' || photo.special_kind === 'parking' || photo.special_kind === 'central' || (photo.special_kind && photo.special_kind.startsWith('switch_')))
+  );
+
+  const uniqueFloors = floors || Array.from(new Set(photos.map(p => p.floor || 'Begane grond'))).sort();
+  if (!uniqueFloors.length) {
+    bar.innerHTML = '';
+    return;
+  }
+
+  const allActive = uniqueFloors.every(f => state.activeFloorLayers && state.activeFloorLayers.has(f));
+
+  let html = `
+    <span style="font-size: 0.75rem; font-weight: 600; color: var(--muted); margin-right: 4px;">Lagen:</span>
+    <button type="button" class="floor-layer-chip${allActive ? ' active' : ''}" onclick="toggleAllFloorLayers()">
+      Alle lagen
+    </button>
+  `;
+
+  uniqueFloors.forEach(floor => {
+    const isActive = state.activeFloorLayers && state.activeFloorLayers.has(floor);
+    const count = photos.filter(p => (p.floor || 'Begane grond') === floor).length;
+    html += `
+      <button type="button" class="floor-layer-chip${isActive ? ' active' : ''}" onclick="toggleFloorLayer('${escapeHtml(floor)}')">
+        ${isActive ? '✓ ' : ''}${escapeHtml(floor)} <span class="chip-count">(${count})</span>
+      </button>
+    `;
+  });
+
+  bar.innerHTML = html;
+}
+
+function toggleFloorLayer(floorName) {
+  if (!state.activeFloorLayers) state.activeFloorLayers = new Set();
+  
+  if (state.activeFloorLayers.has(floorName)) {
+    if (state.activeFloorLayers.size > 1) {
+      state.activeFloorLayers.delete(floorName);
+      if (state.floorLayerGroups[floorName] && state.map.hasLayer(state.floorLayerGroups[floorName])) {
+        state.map.removeLayer(state.floorLayerGroups[floorName]);
+      }
+    } else {
+      showToast('Minstens één verdiepingslaag moet zichtbaar zijn');
+      return;
+    }
+  } else {
+    state.activeFloorLayers.add(floorName);
+    if (state.floorLayerGroups[floorName] && !state.map.hasLayer(state.floorLayerGroups[floorName])) {
+      state.floorLayerGroups[floorName].addTo(state.map);
+    }
+  }
+
+  renderFloorLayersBar();
+  syncFloorSelectFromActiveLayers();
+  updateMapBoundsForActiveLayers();
+}
+
+function toggleAllFloorLayers() {
+  const uniqueFloors = Object.keys(state.floorLayerGroups);
+  if (!uniqueFloors.length) return;
+  const allActive = uniqueFloors.every(f => state.activeFloorLayers && state.activeFloorLayers.has(f));
+
+  if (allActive && uniqueFloors.length > 1) {
+    const first = uniqueFloors[0];
+    state.activeFloorLayers = new Set([first]);
+    uniqueFloors.forEach(f => {
+      if (f !== first && state.map.hasLayer(state.floorLayerGroups[f])) {
+        state.map.removeLayer(state.floorLayerGroups[f]);
+      }
+    });
+  } else {
+    state.activeFloorLayers = new Set(uniqueFloors);
+    uniqueFloors.forEach(f => {
+      if (!state.map.hasLayer(state.floorLayerGroups[f])) {
+        state.floorLayerGroups[f].addTo(state.map);
+      }
+    });
+  }
+
+  renderFloorLayersBar();
+  syncFloorSelectFromActiveLayers();
+  updateMapBoundsForActiveLayers();
+}
+
+function syncFloorSelectFromActiveLayers() {
+  const floorSelect = $('map-floor-select');
+  if (!floorSelect) return;
+  const uniqueFloors = Object.keys(state.floorLayerGroups);
+  if (state.activeFloorLayers.size === uniqueFloors.length) {
+    floorSelect.value = 'all';
+  } else if (state.activeFloorLayers.size === 1) {
+    floorSelect.value = Array.from(state.activeFloorLayers)[0];
+  }
+}
+
+function updateMapBoundsForActiveLayers() {
+  const bounds = [];
+  state.photos.forEach(photo => {
+    if (photo.latitude != null && photo.longitude != null) {
+      const f = photo.floor || 'Begane grond';
+      if (state.activeFloorLayers && state.activeFloorLayers.has(f)) {
+        bounds.push([photo.latitude, photo.longitude]);
+      }
+    }
+  });
+  if (bounds.length && state.map) {
+    state.map.fitBounds(bounds, { padding: [30, 30], maxZoom: 19 });
+  }
+}
+
+function ensureFloorLayerVisible(floorName) {
+  const f = floorName || 'Begane grond';
+  if (!state.activeFloorLayers) state.activeFloorLayers = new Set();
+  if (!state.activeFloorLayers.has(f)) {
+    state.activeFloorLayers.add(f);
+    if (state.floorLayerGroups && state.floorLayerGroups[f] && state.map && !state.map.hasLayer(state.floorLayerGroups[f])) {
+      state.floorLayerGroups[f].addTo(state.map);
+    }
+    renderFloorLayersBar();
+    syncFloorSelectFromActiveLayers();
+  }
+}
+
+function addCameraToMap(photo, layerGroup) {
   const selected = photo.id === state.selectedPhotoId;
   const pending = state.pendingConePhotoId ? state.photos.find(item => item.id === state.pendingConePhotoId) : null;
   const locked = Boolean(pending) && pending.id !== photo.id;
@@ -183,7 +337,7 @@ function addCameraToMap(photo) {
       iconSize: [32, 32],
       iconAnchor: [16, 16]
     })
-  }).addTo(state.map);
+  });
   const cone = L.polygon(computeCone(photo), {
     color: selected ? '#f59e0b' : '#5b5cf0',
     weight: selected ? 3 : 2,
@@ -191,7 +345,15 @@ function addCameraToMap(photo) {
     fillOpacity: locked ? .12 : selected ? .32 : .24,
     dashArray: selected ? null : '5 4',
     interactive: !locked
-  }).addTo(state.map);
+  });
+
+  if (layerGroup) {
+    layerGroup.addLayer(cone);
+    layerGroup.addLayer(marker);
+  } else if (state.map) {
+    cone.addTo(state.map);
+    marker.addTo(state.map);
+  }
   state.mapItems.push(cone, marker);
 
   if (!locked) {
@@ -211,7 +373,7 @@ function addCameraToMap(photo) {
   });
 }
 
-function addSpecialMarkerToMap(photo) {
+function addSpecialMarkerToMap(photo, layerGroup) {
   const pending = state.pendingParkingPhotoId === photo.id || state.pendingCentralPhotoId === photo.id;
   const isCentral = photo.special_kind === 'central';
   const isSwitch = photo.special_kind && photo.special_kind.startsWith('switch_');
@@ -225,7 +387,13 @@ function addSpecialMarkerToMap(photo) {
       iconSize: (isCentral || isSwitch) ? [48, 34] : [34, 34],
       iconAnchor: (isCentral || isSwitch) ? [24, 17] : [17, 17]
     })
-  }).addTo(state.map);
+  });
+
+  if (layerGroup) {
+    layerGroup.addLayer(marker);
+  } else if (state.map) {
+    marker.addTo(state.map);
+  }
   state.mapItems.push(marker);
   marker.on('dragend', async () => {
     const pos = marker.getLatLng();
@@ -270,7 +438,8 @@ function selectMapPhoto(photoId, redraw = false) {
   const photo = state.photos.find(p => p.id === photoId);
   if (!photo) return;
   state.selectedPhotoId = photoId;
-  $('selected-camera').textContent = `CAM-${padCam(photo.camera_number)} ${photo.floor || 'BG'}`;
+  ensureFloorLayerVisible(photo.floor);
+  $('selected-camera').textContent = `CAM-${padCam(photo.camera_number)} ${photo.floor || 'Begane grond'}`;
   $('heading-slider').value = Number(photo.heading || 0);
   $('fov-slider').value = Number(photo.fov || 90);
   $('range-slider').value = Number(photo.range || 20);

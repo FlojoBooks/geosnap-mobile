@@ -45,6 +45,13 @@ function bindUI() {
   $('btn-save-note').addEventListener('click', savePhotoNote);
   $('btn-close-note-modal').addEventListener('click', closeNoteModal);
   $('btn-close-photo-viewer').addEventListener('click', closePhotoViewer);
+  $('btn-viewer-edit-photo')?.addEventListener('click', () => {
+    if (state.viewerPhotoId) {
+      const id = state.viewerPhotoId;
+      closePhotoViewer();
+      openNoteModal(id);
+    }
+  });
   $('btn-workflow-continue').addEventListener('click', continueWorkflowToNextCamera);
   $('btn-workflow-retake-beeld').addEventListener('click', () => continueWorkflowWithRetake('beeld'));
   $('btn-workflow-retake-locatie').addEventListener('click', () => continueWorkflowWithRetake('locatie'));
@@ -82,8 +89,27 @@ function bindUI() {
   $('export-marker-size').addEventListener('input', updateExportMarkerSizeLabel);
   $('btn-refresh-map').addEventListener('click', renderMap);
   $('map-floor-select')?.addEventListener('change', (e) => {
-    state.mapFloorFilter = e.target.value;
-    renderMap();
+    const val = e.target.value;
+    if (val === 'all') {
+      const allFloors = Object.keys(state.floorLayerGroups || {});
+      state.activeFloorLayers = new Set(allFloors);
+      allFloors.forEach(f => {
+        if (state.floorLayerGroups[f] && !state.map.hasLayer(state.floorLayerGroups[f])) {
+          state.floorLayerGroups[f].addTo(state.map);
+        }
+      });
+    } else {
+      state.activeFloorLayers = new Set([val]);
+      Object.keys(state.floorLayerGroups || {}).forEach(f => {
+        if (f === val) {
+          if (!state.map.hasLayer(state.floorLayerGroups[f])) state.floorLayerGroups[f].addTo(state.map);
+        } else {
+          if (state.map.hasLayer(state.floorLayerGroups[f])) state.map.removeLayer(state.floorLayerGroups[f]);
+        }
+      });
+    }
+    renderFloorLayersBar();
+    updateMapBoundsForActiveLayers();
   });
   $('btn-download-map')?.addEventListener('click', downloadVisibleTiles);
   $('btn-parking-photo').addEventListener('click', () => startSpecialReferenceCapture('parking'));

@@ -41,7 +41,10 @@ const state = {
   wakeLock: null,
   quoteModalOpen: false,
   clientsModalOpen: false,
-  mapFloorFilter: 'all'
+  mapFloorFilter: 'all',
+  activeFloorLayers: null,
+  floorLayerGroups: {},
+  mapLayerControl: null
 };
 
 const PRICING_KEY = 'alphatron-geosnap-mobile-pricing';

@@ -1,10 +1,15 @@
 // Client management and custom client-specific pricing overrides logic.
 
 function initClients() {
-  $('btn-show-clients').addEventListener('click', openClientsModal);
-  $('btn-close-clients-modal').addEventListener('click', closeClientsModal);
-  $('btn-add-client').addEventListener('click', addClient);
+  $('btn-show-clients')?.addEventListener('click', openClientsModal);
+  $('btn-close-clients-modal')?.addEventListener('click', closeClientsModal);
+  $('btn-add-client')?.addEventListener('click', addClient);
   
+  $('session-client-id')?.addEventListener('change', (e) => handleClientDropdownChange(e.target));
+  $('modal-session-client-id')?.addEventListener('change', (e) => handleClientDropdownChange(e.target));
+  $('btn-quick-add-client-drawer')?.addEventListener('click', () => promptAddNewClient($('session-client-id')));
+  $('btn-quick-add-client-modal')?.addEventListener('click', () => promptAddNewClient($('modal-session-client-id')));
+
   // Populate selectors at startup
   populateSessionClientSelects();
 }
@@ -105,7 +110,7 @@ function renderClientDetails(client) {
   if (!paneEl) return;
   
   if (!client) {
-    paneEl.innerHTML = '<p class="muted" style="text-align: center; margin-top: 50px;">Selecteer een klant om tarieven te beheren.</p>';
+    paneEl.innerHTML = '<p class="muted" style="text-align: center; margin-top: 50px;">Selecteer een klant om gegevens en tarieven te beheren.</p>';
     return;
   }
   
@@ -131,8 +136,38 @@ function renderClientDetails(client) {
   
   paneEl.innerHTML = `
     <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--line); padding-bottom: 8px;">
-      <h3 style="margin: 0; font-size: 1.05rem;">${escapeHtml(client.name)}</h3>
+      <h3 style="margin: 0; font-size: 1.05rem;">Klant bewerken</h3>
       <button class="secondary danger" style="min-height: 32px; font-size: 0.8rem;" type="button" onclick="deleteClient('${client.id}')">Klant verwijderen</button>
+    </div>
+    
+    <div style="display: flex; flex-direction: column; gap: 8px; background: rgba(255,255,255,0.02); border: 1px solid var(--line); padding: 12px; border-radius: 6px;">
+      <div>
+        <label style="font-size: 0.8rem; font-weight: 600; display: block; margin-bottom: 2px;">Klantnaam *</label>
+        <input id="client-edit-name" value="${escapeHtml(client.name || '')}" placeholder="Klantnaam" style="width: 100%; height: 36px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); font-size: 0.85rem;" />
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+        <div>
+          <label style="font-size: 0.78rem; font-weight: 600; display: block; margin-bottom: 2px;">Contactpersoon</label>
+          <input id="client-edit-contact" value="${escapeHtml(client.contact || '')}" placeholder="Contactpersoon" style="width: 100%; height: 34px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); font-size: 0.8rem;" />
+        </div>
+        <div>
+          <label style="font-size: 0.78rem; font-weight: 600; display: block; margin-bottom: 2px;">Telefoon</label>
+          <input id="client-edit-phone" value="${escapeHtml(client.phone || '')}" placeholder="Telefoon" style="width: 100%; height: 34px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); font-size: 0.8rem;" />
+        </div>
+      </div>
+
+      <div>
+        <label style="font-size: 0.78rem; font-weight: 600; display: block; margin-bottom: 2px;">E-mailadres</label>
+        <input id="client-edit-email" type="email" value="${escapeHtml(client.email || '')}" placeholder="E-mailadres" style="width: 100%; height: 34px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); font-size: 0.8rem;" />
+      </div>
+
+      <div>
+        <label style="font-size: 0.78rem; font-weight: 600; display: block; margin-bottom: 2px;">Adres / Opmerkingen</label>
+        <textarea id="client-edit-notes" rows="2" placeholder="Adres of notities..." style="width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; color: var(--text); font-size: 0.8rem;">${escapeHtml(client.notes || '')}</textarea>
+      </div>
+
+      <button class="primary wide" style="min-height: 34px; font-size: 0.82rem; margin-top: 4px;" type="button" onclick="saveClientInfo('${client.id}')">💾 Klantgegevens opslaan</button>
     </div>
     
     <div>
@@ -153,6 +188,34 @@ function renderClientDetails(client) {
       <button id="btn-save-override" class="secondary wide" style="min-height: 32px; font-size: 0.8rem;" type="button" onclick="addClientOverride('${client.id}')">Tarief opslaan</button>
     </div>
   `;
+}
+
+function saveClientInfo(clientId) {
+  const nameInput = $('client-edit-name');
+  if (!nameInput) return;
+  const newName = nameInput.value.trim();
+  if (!newName) return showToast('Vul een klantnaam in');
+
+  const clients = getClients();
+  const client = clients.find(c => c.id === clientId);
+  if (!client) return;
+
+  client.name = newName;
+  client.contact = $('client-edit-contact') ? $('client-edit-contact').value.trim() : '';
+  client.phone = $('client-edit-phone') ? $('client-edit-phone').value.trim() : '';
+  client.email = $('client-edit-email') ? $('client-edit-email').value.trim() : '';
+  client.notes = $('client-edit-notes') ? $('client-edit-notes').value.trim() : '';
+
+  saveClients(clients);
+  renderClientsList();
+  populateSessionClientSelects(client.id);
+
+  if (state.session && state.session.client_id === clientId) {
+    const quoteInput = $('quote-client-name');
+    if (quoteInput) quoteInput.value = newName;
+  }
+
+  showToast('Klantgegevens opgeslagen');
 }
 
 function addClientOverride(clientId) {
@@ -191,39 +254,55 @@ function removeClientOverride(clientId, type) {
   }
 }
 
-function populateSessionClientSelects() {
+function promptAddNewClient(targetSelectEl) {
+  const name = window.prompt('Vul de naam van de nieuwe klant in:');
+  if (!name || !name.trim()) {
+    if (targetSelectEl && targetSelectEl.dataset.prevVal !== undefined) {
+      targetSelectEl.value = targetSelectEl.dataset.prevVal;
+    }
+    return;
+  }
+  const cleanName = name.trim();
+  const clients = getClients();
+  const newClient = {
+    id: uuid(),
+    name: cleanName,
+    custom_pricing: {}
+  };
+  clients.push(newClient);
+  saveClients(clients);
+  populateSessionClientSelects(newClient.id);
+  renderClientsList();
+  showToast(`Klant "${cleanName}" toegevoegd`);
+}
+
+function handleClientDropdownChange(selectEl) {
+  if (selectEl.value === '__new__') {
+    promptAddNewClient(selectEl);
+  } else {
+    selectEl.dataset.prevVal = selectEl.value;
+    const other = selectEl.id === 'session-client-id' ? $('modal-session-client-id') : $('session-client-id');
+    if (other) {
+      other.value = selectEl.value;
+      other.dataset.prevVal = selectEl.value;
+    }
+  }
+}
+
+function populateSessionClientSelects(selectedId) {
   const sessionSelect = $('session-client-id');
   const modalSelect = $('modal-session-client-id');
-  
-  if (sessionSelect) {
-    if (sessionSelect.tagName === 'INPUT') {
-      if (state.session && state.session.client_id) {
-        sessionSelect.value = state.session.client_id;
-      }
-    } else {
-      const clients = getClients();
-      let optionsHtml = '<option value="">-- Geen klant (Standaard tarieven) --</option>';
-      optionsHtml += clients.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
-      sessionSelect.innerHTML = optionsHtml;
-      if (state.session && state.session.client_id) {
-        sessionSelect.value = state.session.client_id;
-      }
-    }
-  }
-  
-  if (modalSelect) {
-    if (modalSelect.tagName === 'INPUT') {
-      if (state.session && state.session.client_id) {
-        modalSelect.value = state.session.client_id;
-      }
-    } else {
-      const clients = getClients();
-      let optionsHtml = '<option value="">-- Geen klant (Standaard tarieven) --</option>';
-      optionsHtml += clients.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
-      modalSelect.innerHTML = optionsHtml;
-      if (state.session && state.session.client_id) {
-        modalSelect.value = state.session.client_id;
-      }
-    }
-  }
+  const clients = getClients();
+
+  let optionsHtml = '<option value="">-- Geen klant (Standaard tarieven) --</option>';
+  optionsHtml += clients.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+  optionsHtml += '<option value="__new__">➕ Nieuwe klant toevoegen...</option>';
+
+  [sessionSelect, modalSelect].forEach(selectEl => {
+    if (!selectEl) return;
+    const currentVal = selectedId !== undefined ? selectedId : (selectEl.value || (state.session && state.session.client_id) || '');
+    selectEl.innerHTML = optionsHtml;
+    selectEl.value = currentVal;
+    selectEl.dataset.prevVal = selectEl.value;
+  });
 }

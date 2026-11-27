@@ -24,7 +24,7 @@ function renderGallery() {
       <section class="thumb-actions">
         <button class="secondary" type="button" data-action="fullscreen" data-photo-id="${photo.id}">Volledig scherm</button>
         <button class="secondary" type="button" data-action="retake" data-photo-id="${photo.id}">Foto opnieuw maken</button>
-        <button class="secondary" type="button" data-action="note" data-photo-id="${photo.id}">Opmerking toevoegen</button>
+        <button class="secondary" type="button" data-action="note" data-photo-id="${photo.id}">✏️ Verdieping & info</button>
         <button class="secondary danger" type="button" data-action="delete" data-photo-id="${photo.id}">Foto verwijderen</button>
       </section>
     </article>
@@ -103,6 +103,7 @@ async function deleteGalleryPhoto(photoId) {
 function openPhotoViewer(photoId) {
   const photo = state.photos.find(item => item.id === photoId);
   if (!photo) return showToast('Foto niet gevonden');
+  state.viewerPhotoId = photoId;
   $('photo-viewer-title').textContent = photoDisplayLabel(photo);
   $('photo-viewer-image').src = photo.filename;
   $('photo-viewer-image').alt = photoDisplayLabel(photo);
@@ -111,6 +112,7 @@ function openPhotoViewer(photoId) {
 }
 
 function closePhotoViewer() {
+  state.viewerPhotoId = null;
   $('photo-viewer-modal')?.classList.remove('open');
   $('photo-viewer-image')?.removeAttribute('src');
   document.body.classList.remove('modal-open');
@@ -120,9 +122,16 @@ function openNoteModal(photoId) {
   const photo = state.photos.find(item => item.id === photoId);
   if (!photo) return showToast('Foto niet gevonden');
   state.selectedGalleryPhotoId = photo.id;
-  $('note-photo-label').textContent = `${photoDisplayLabel(photo)} ${photo.type === 'referentie' ? '' : (photo.floor || 'BG')}`.trim();
+  $('note-photo-label').textContent = `${photoDisplayLabel(photo)} (${photo.floor || 'Begane grond'})`.trim();
   $('photo-note').value = photo.note || '';
   
+  const floorSelect = $('note-photo-floor');
+  if (floorSelect) {
+    let f = photo.floor || 'Begane grond';
+    if (f === 'BG') f = 'Begane grond';
+    floorSelect.value = f;
+  }
+
   const container = $('note-cable-container');
   if (photo.type === 'beeld' || photo.type === 'locatie') {
     container.style.display = 'flex';
@@ -149,15 +158,31 @@ async function savePhotoNote() {
   if (!photo) return showToast('Foto niet gevonden');
   try {
     const patch = { note: $('photo-note').value.trim() };
+    const floorSelect = $('note-photo-floor');
+    const newFloor = floorSelect ? floorSelect.value : (photo.floor || 'Begane grond');
+    patch.floor = newFloor;
+
     if (photo.type === 'beeld' || photo.type === 'locatie') {
       patch.cable_type = $('note-cable-type').value;
       patch.cable_length = Number($('note-cable-length').value || 0);
       patch.connected_to = $('note-connected-to').value;
     }
     await updatePhoto(photo.id, patch);
+
+    // If this is a camera photo, sync the floor with companion photos of the same camera
+    if (photo.camera_number && (photo.type === 'beeld' || photo.type === 'locatie')) {
+      const companions = state.photos.filter(p => Number(p.camera_number) === Number(photo.camera_number) && p.id !== photo.id);
+      for (const comp of companions) {
+        if (comp.floor !== newFloor) {
+          await updatePhoto(comp.id, { floor: newFloor });
+        }
+      }
+    }
+
     closeNoteModal();
     renderGallery();
-    showToast('Gegevens opgeslagen');
+    renderMap();
+    showToast('Verdieping en gegevens opgeslagen');
   } catch (err) {
     showToast(err.message);
   }
