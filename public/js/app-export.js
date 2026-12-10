@@ -29,21 +29,41 @@ async function openExportModal(options = {}) {
     }
 
     if (listEl) {
+      const clients = typeof getClients === 'function' ? getClients() : [];
+      const exportClientSelect = $('export-filter-client');
+      if (exportClientSelect) {
+        let opts = '<option value="all">Alle klanten</option><option value="__none__">Zonder klant</option>';
+        opts += clients.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
+        exportClientSelect.innerHTML = opts;
+        exportClientSelect.value = 'all';
+      }
+      if ($('export-filter-search')) $('export-filter-search').value = '';
+
       listEl.innerHTML = '';
       sessions.forEach(session => {
         const count = photoCounts.get(session.id) || 0;
         const date = new Date(session.updated_at || session.created_at).toLocaleDateString('nl-NL');
+        const client = session.client_id ? clients.find(c => c.id === session.client_id) : null;
+        const clientName = client ? client.name : '';
         const isChecked = selectAllByDefault
           ? count > 0
           : Boolean(state.session && state.session.id === session.id);
 
         const row = document.createElement('label');
         row.className = 'export-session-row';
+        row.dataset.clientId = session.client_id || '';
+        row.dataset.searchText = `${session.name || ''} ${session.location || ''} ${session.surveyor || ''} ${clientName}`.toLowerCase();
+        const metaParts = [
+          clientName || null,
+          session.location || 'zonder locatie',
+          date,
+          `${count} foto's`
+        ].filter(Boolean);
         row.innerHTML = `
           <input type="checkbox" class="export-session-checkbox" value="${escapeHtml(session.id)}" ${isChecked ? 'checked' : ''} />
           <div class="export-session-meta">
             <strong>${escapeHtml(session.name || 'Naamloze sessie')}</strong>
-            <span>${escapeHtml(session.location || 'zonder locatie')} · ${date} · ${count} foto's</span>
+            <span>${escapeHtml(metaParts.join(' · '))}</span>
           </div>
         `;
         row.querySelector('input').addEventListener('change', updateExportSelectionSummary);
@@ -54,6 +74,21 @@ async function openExportModal(options = {}) {
   } catch (err) {
     if (listEl) listEl.innerHTML = `<p class="muted" style="font-size: 0.8rem; margin: 0;">Sessies laden mislukt: ${escapeHtml(err.message || err)}</p>`;
   }
+}
+
+function filterExportSessionsList() {
+  const search = ($('export-filter-search')?.value || '').trim().toLowerCase();
+  const clientFilter = $('export-filter-client')?.value || 'all';
+  document.querySelectorAll('#export-sessions-list .export-session-row').forEach(row => {
+    const cid = row.dataset.clientId || '';
+    const text = row.dataset.searchText || '';
+    let visible = true;
+    if (clientFilter === '__none__' && cid) visible = false;
+    else if (clientFilter !== 'all' && clientFilter !== '__none__' && cid !== clientFilter) visible = false;
+    if (visible && search && !text.includes(search)) visible = false;
+    row.style.display = visible ? 'flex' : 'none';
+  });
+  updateExportSelectionSummary();
 }
 
 function getSelectedExportSessionIds() {
@@ -89,7 +124,9 @@ function updateExportSelectionSummary() {
 }
 
 function toggleSelectAllExportSessions() {
-  const checkboxes = Array.from(document.querySelectorAll('.export-session-checkbox'));
+  const visibleRows = Array.from(document.querySelectorAll('#export-sessions-list .export-session-row'))
+    .filter(row => row.style.display !== 'none');
+  const checkboxes = visibleRows.map(row => row.querySelector('.export-session-checkbox')).filter(Boolean);
   if (!checkboxes.length) return;
   const allSelected = checkboxes.every(cb => cb.checked);
   checkboxes.forEach(cb => {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'alphatron-geosnap-mobile-shell-v0.2.27';
+const CACHE_NAME = 'alphatron-geosnap-mobile-shell-v0.2.28';
 const TILE_CACHE_NAME = 'alphatron-geosnap-mobile-tiles-v1';
 const APP_SHELL = [
   '/',

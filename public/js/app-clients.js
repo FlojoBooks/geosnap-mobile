@@ -311,4 +311,8 @@ function populateSessionClientSelects(selectedId) {
     selectEl.value = currentVal;
     selectEl.dataset.prevVal = selectEl.value;
   });
+
+  if (typeof populateSessionFilterClientSelect === 'function') {
+    populateSessionFilterClientSelect();
+  }
 }

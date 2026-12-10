@@ -57,25 +57,164 @@ async function loadSessions(selectedId = state.session?.id || '') {
   try {
     const data = await localApi.listSessions();
     if (!data.success) throw new Error(data.error || 'Sessie lijst mislukt');
-    list.innerHTML = '';
-    if (!data.data.length) {
-      list.innerHTML = '<p class="muted">Geen sessies</p>';
-      return;
-    }
-    data.data.forEach(session => {
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'session-item';
-      if (selectedId === session.id) item.classList.add('active');
-      const date = new Date(session.created_at).toLocaleDateString('nl-NL');
-      item.innerHTML = `<strong>${escapeHtml(session.name)}</strong><span>${escapeHtml(session.location || 'zonder locatie')} - ${date}</span>`;
-      item.addEventListener('click', () => openSessionById(session.id));
-      list.appendChild(item);
-    });
+    state.allSessions = data.data || [];
+    populateSessionFilterClientSelect();
+    renderFilteredSessions(selectedId);
   } catch (err) {
     list.innerHTML = '<p class="muted">Laden mislukt</p>';
     showToast(err.message);
   }
+}
+
+function getSessionClientName(session) {
+  if (!session || !session.client_id || typeof getClients !== 'function') return '';
+  const clients = getClients();
+  const match = clients.find(c => c.id === session.client_id);
+  return match ? match.name : '';
+}
+
+function populateSessionFilterClientSelect() {
+  const selectEl = $('session-filter-client');
+  if (!selectEl || typeof getClients !== 'function') return;
+  const current = selectEl.value || 'all';
+  const clients = getClients();
+  let html = '<option value="all">Alle klanten</option>';
+  html += '<option value="__none__">Zonder klant</option>';
+  html += clients.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
+  selectEl.innerHTML = html;
+  selectEl.value = current;
+  if (selectEl.value !== current) selectEl.value = 'all';
+}
+
+function matchesSessionDateFilter(session, dateMode, fromVal, toVal) {
+  if (!dateMode || dateMode === 'all') return true;
+  const stamp = new Date(session.created_at || session.updated_at || 0);
+  if (Number.isNaN(stamp.getTime())) return false;
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  if (dateMode === 'today') {
+    return stamp >= startOfToday;
+  }
+  if (dateMode === '7d') {
+    const cutoff = new Date(startOfToday);
+    cutoff.setDate(cutoff.getDate() - 6);
+    return stamp >= cutoff;
+  }
+  if (dateMode === '30d') {
+    const cutoff = new Date(startOfToday);
+    cutoff.setDate(cutoff.getDate() - 29);
+    return stamp >= cutoff;
+  }
+  if (dateMode === 'month') {
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    return stamp >= startOfMonth;
+  }
+  if (dateMode === 'custom') {
+    if (fromVal) {
+      const fromDate = new Date(`${fromVal}T00:00:00`);
+      if (!Number.isNaN(fromDate.getTime()) && stamp < fromDate) return false;
+    }
+    if (toVal) {
+      const toDate = new Date(`${toVal}T23:59:59.999`);
+      if (!Number.isNaN(toDate.getTime()) && stamp > toDate) return false;
+    }
+    return true;
+  }
+  return true;
+}
+
+function renderFilteredSessions(selectedId = state.session?.id || '') {
+  const list = $('session-list');
+  if (!list) return;
+
+  const all = Array.isArray(state.allSessions) ? state.allSessions : [];
+  const search = ($('session-filter-search')?.value || '').trim().toLowerCase();
+  const clientFilter = $('session-filter-client')?.value || 'all';
+  const dateMode = $('session-filter-date')?.value || 'all';
+  const fromVal = $('session-filter-date-from')?.value || '';
+  const toVal = $('session-filter-date-to')?.value || '';
+  const sortMode = $('session-filter-sort')?.value || 'newest';
+
+  const rangeRow = $('session-filter-date-range');
+  if (rangeRow) rangeRow.style.display = dateMode === 'custom' ? 'grid' : 'none';
+
+  const hasActiveFilters = Boolean(search) || clientFilter !== 'all' || dateMode !== 'all';
+  const resetBtn = $('btn-reset-session-filters');
+  if (resetBtn) resetBtn.style.display = hasActiveFilters ? 'inline-flex' : 'none';
+
+  const filtered = all.filter(session => {
+    const clientName = getSessionClientName(session);
+    if (clientFilter === '__none__' && session.client_id) return false;
+    if (clientFilter !== 'all' && clientFilter !== '__none__' && session.client_id !== clientFilter) return false;
+    if (!matchesSessionDateFilter(session, dateMode, fromVal, toVal)) return false;
+    if (search) {
+      const haystack = `${session.name || ''} ${session.location || ''} ${session.surveyor || ''} ${clientName}`.toLowerCase();
+      if (!haystack.includes(search)) return false;
+    }
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    if (sortMode === 'oldest') {
+      return new Date(a.created_at || 0) - new Date(b.created_at || 0);
+    }
+    if (sortMode === 'name') {
+      return String(a.name || '').localeCompare(String(b.name || ''), 'nl');
+    }
+    if (sortMode === 'client') {
+      const ca = getSessionClientName(a) || '\uffff';
+      const cb = getSessionClientName(b) || '\uffff';
+      const cmp = ca.localeCompare(cb, 'nl');
+      return cmp !== 0 ? cmp : new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at);
+    }
+    return new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at);
+  });
+
+  const countEl = $('session-filter-count');
+  if (countEl) {
+    countEl.textContent = all.length
+      ? (hasActiveFilters ? `${filtered.length} van ${all.length} sessies` : `${all.length} sessie${all.length === 1 ? '' : 's'}`)
+      : '';
+  }
+
+  list.innerHTML = '';
+  if (!all.length) {
+    list.innerHTML = '<p class="muted">Geen sessies</p>';
+    return;
+  }
+  if (!filtered.length) {
+    list.innerHTML = '<p class="muted">Geen sessies gevonden voor dit filter.</p>';
+    return;
+  }
+
+  filtered.forEach(session => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'session-item';
+    if (selectedId === session.id) item.classList.add('active');
+    const date = new Date(session.created_at).toLocaleDateString('nl-NL');
+    const clientName = getSessionClientName(session);
+    const metaParts = [
+      clientName || null,
+      session.location || 'zonder locatie',
+      session.surveyor || null,
+      date
+    ].filter(Boolean);
+    item.innerHTML = `<strong>${escapeHtml(session.name)}</strong><span>${escapeHtml(metaParts.join(' · '))}</span>`;
+    item.addEventListener('click', () => openSessionById(session.id));
+    list.appendChild(item);
+  });
+}
+
+function resetSessionFilters() {
+  if ($('session-filter-search')) $('session-filter-search').value = '';
+  if ($('session-filter-client')) $('session-filter-client').value = 'all';
+  if ($('session-filter-date')) $('session-filter-date').value = 'all';
+  if ($('session-filter-date-from')) $('session-filter-date-from').value = '';
+  if ($('session-filter-date-to')) $('session-filter-date-to').value = '';
+  renderFilteredSessions();
 }
 
 async function openSessionById(id) {

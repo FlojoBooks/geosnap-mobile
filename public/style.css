@@ -1520,4 +1520,47 @@ pre {
   color: var(--muted);
 }
 
+/* Session drawer filters */
+.session-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.session-filters input,
+.session-filters select {
+  width: 100%;
+  height: 36px;
+  min-height: 36px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 8px;
+  color: var(--text);
+  font-size: 0.8rem;
+}
+.session-filter-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.session-filter-footer {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.session-filter-footer select {
+  flex: 1;
+}
+.session-filter-footer button {
+  min-height: 36px;
+  padding: 0 10px;
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
 

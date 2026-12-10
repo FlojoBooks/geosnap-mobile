@@ -439,13 +439,16 @@ async function downloadCustomMapForLocation(location, triggerBtn) {
   if (!navigator.onLine) return showToast('Internetverbinding is nodig om de kaart te downloaden');
 
   const floor = $('custom-map-floor')?.value || 'all';
-  const widthMeters = Math.max(10, Math.min(500, Number($('custom-map-width-m')?.value || 80)));
+  const requestedWidth = Math.max(10, Math.min(1000, Number($('custom-map-width-m')?.value || 80)));
+  // Laad altijd minimaal 200m boven, 200m onder, 200m links en 200m rechts rondom de locatie (400m x 400m)
+  const marginMeters = 200;
+  const totalWidthMeters = Math.max(marginMeters * 2, requestedWidth + marginMeters * 2);
   const tileStyle = $('custom-map-tile-style')?.value || 'satellite';
   const origin = { lat: Number(location.lat), lng: Number(location.lng) };
-  const aspect = 0.75; // 4:3 kaartuitsnede
-  const zoom = widthMeters <= 180 ? 19 : widthMeters <= 360 ? 18 : 17;
+  const aspect = 1; // Vierkant gebied: evenveel meter boven/onder als links/rechts
+  const zoom = totalWidthMeters <= 520 ? 19 : totalWidthMeters <= 900 ? 18 : 17;
 
-  const tempMeta = { widthMeters, imgWidth: 1600, imgHeight: Math.round(1600 * aspect) };
+  const tempMeta = { widthMeters: totalWidthMeters, imgWidth: 2400, imgHeight: Math.round(2400 * aspect) };
   const bounds = getCustomMapBounds(tempMeta, origin);
   const swPx = lonLatToWorldPixel(bounds[0][1], bounds[0][0], zoom);
   const nePx = lonLatToWorldPixel(bounds[1][1], bounds[1][0], zoom);
@@ -470,7 +473,7 @@ async function downloadCustomMapForLocation(location, triggerBtn) {
   }
 
   try {
-    const outW = Math.min(1600, Math.max(800, Math.round(rawW)));
+    const outW = Math.min(2400, Math.max(1200, Math.round(rawW)));
     const outH = Math.round(outW * (rawH / rawW));
     const scaleX = outW / rawW;
     const scaleY = outH / rawH;
@@ -484,7 +487,7 @@ async function downloadCustomMapForLocation(location, triggerBtn) {
 
     let done = 0;
     let loadedCount = 0;
-    const batchSize = 4;
+    const batchSize = 6;
     for (let i = 0; i < tiles.length; i += batchSize) {
       const batch = tiles.slice(i, i + batchSize);
       await Promise.all(batch.map(async ({ x, y }) => {
@@ -507,7 +510,7 @@ async function downloadCustomMapForLocation(location, triggerBtn) {
       throw new Error('Geen kaarttegels kunnen downloaden voor deze locatie');
     }
 
-    const imageBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    const imageBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.90));
     if (!imageBlob) throw new Error('Kaartafbeelding kon niet worden aangemaakt');
 
     const existing = Array.isArray(state.session.custom_maps)
@@ -516,9 +519,10 @@ async function downloadCustomMapForLocation(location, triggerBtn) {
     const newItem = {
       id: uuid(),
       floor,
-      widthMeters,
+      widthMeters: totalWidthMeters,
       imgWidth: outW,
       imgHeight: outH,
+      isAddressMap: true,
       name: location.label || `Locatie ${origin.lat.toFixed(4)}, ${origin.lng.toFixed(4)}`,
       blob: imageBlob,
       created_at: new Date().toISOString()
@@ -536,9 +540,13 @@ async function downloadCustomMapForLocation(location, triggerBtn) {
     state.mapUserInteracted = false;
 
     renderCustomMapsList();
-    renderMap({ forceFitBounds: true });
+    renderMap({ fitBounds: false });
+    if (state.map) {
+      state.map.setView([origin.lat, origin.lng], 19, { animate: false });
+      setTimeout(() => state.map?.invalidateSize(), 100);
+    }
     closeCustomMapModal();
-    showToast(`Kaart gedownload voor ${location.label}`);
+    showToast(`Kaart (${totalWidthMeters}m × ${totalWidthMeters}m) gedownload voor ${location.label}`);
   } catch (err) {
     showToast(err.message || 'Downloaden van kaart mislukt');
   } finally {
@@ -677,8 +685,12 @@ function renderMap(options = {}) {
 
   if (!allMapPhotos.length) {
     if (customOverlayInfo) {
-      if (forceFitBounds || !state.mapUserInteracted) {
-        state.map.fitBounds(customOverlayInfo.bounds, { padding: [20, 20], maxZoom: 20 });
+      if (forceFitBounds || (fitBounds && !state.mapUserInteracted)) {
+        if (customOverlayInfo.customMap?.isAddressMap) {
+          state.map.setView([customOverlayInfo.origin.lat, customOverlayInfo.origin.lng], 19, { animate: false });
+        } else {
+          state.map.fitBounds(customOverlayInfo.bounds, { padding: [20, 20], maxZoom: 20 });
+        }
       }
       $('map-status').textContent = 'Custom kaart actief. Maak foto\'s om camera cones op de plattegrond te plaatsen.';
     } else if (state.gps.latitude != null) {
@@ -746,7 +758,7 @@ function renderMap(options = {}) {
   // Render quick interactive floor chips bar
   renderFloorLayersBar(uniqueFloors, allMapPhotos);
 
-  if (customOverlayInfo && (forceFitBounds || (!bounds.length && !state.mapUserInteracted))) {
+  if (customOverlayInfo && !customOverlayInfo.customMap?.isAddressMap && (forceFitBounds || (!bounds.length && !state.mapUserInteracted))) {
     const fitTarget = bounds.length ? [...bounds, customOverlayInfo.bounds[0], customOverlayInfo.bounds[1]] : customOverlayInfo.bounds;
     state.map.fitBounds(fitTarget, { padding: [24, 24], maxZoom: 20 });
   } else if (bounds.length && (forceFitBounds || (fitBounds && !state.mapUserInteracted))) {

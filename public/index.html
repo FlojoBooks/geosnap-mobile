@@ -240,6 +240,36 @@
         <button id="btn-export-multiple-sessions" class="wide" type="button">📦 Meerdere sessies exporteren</button>
         <button id="btn-refresh-sessions" class="secondary wide" type="button">Ververs lijst</button>
       </div>
+      <div class="session-filters">
+        <input id="session-filter-search" type="search" placeholder="🔍 Zoek op naam, locatie, schouwer..." />
+        <div class="session-filter-grid">
+          <select id="session-filter-client" aria-label="Filter op klant">
+            <option value="all">Alle klanten</option>
+          </select>
+          <select id="session-filter-date" aria-label="Filter op datum">
+            <option value="all">Alle datums</option>
+            <option value="today">Vandaag</option>
+            <option value="7d">Laatste 7 dagen</option>
+            <option value="30d">Laatste 30 dagen</option>
+            <option value="month">Deze maand</option>
+            <option value="custom">Datum kiezen...</option>
+          </select>
+        </div>
+        <div id="session-filter-date-range" class="session-filter-grid" style="display: none;">
+          <input id="session-filter-date-from" type="date" aria-label="Datum vanaf" />
+          <input id="session-filter-date-to" type="date" aria-label="Datum tot" />
+        </div>
+        <div class="session-filter-footer">
+          <select id="session-filter-sort" aria-label="Sorteren">
+            <option value="newest">Nieuwste eerst</option>
+            <option value="oldest">Oudste eerst</option>
+            <option value="name">Naam (A-Z)</option>
+            <option value="client">Klant (A-Z)</option>
+          </select>
+          <button id="btn-reset-session-filters" class="secondary" type="button" style="display: none;">Wis filters</button>
+        </div>
+        <p id="session-filter-count" class="muted" style="font-size: 0.75rem; margin: 0;"></p>
+      </div>
       <div id="session-list" class="session-list"></div>
     </section>
   </aside>
@@ -481,6 +511,12 @@
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
             <label style="font-weight: 600; font-size: 0.85rem; margin: 0;">Te exporteren sessies</label>
             <button id="btn-export-toggle-all" class="secondary" type="button" style="min-height: 30px; padding: 0 10px; font-size: 0.78rem;">Alles selecteren</button>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px;">
+            <input id="export-filter-search" type="search" placeholder="🔍 Filter sessies..." style="height: 34px; min-height: 34px; font-size: 0.8rem;" />
+            <select id="export-filter-client" style="height: 34px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; color: var(--text); font-size: 0.8rem;">
+              <option value="all">Alle klanten</option>
+            </select>
           </div>
           <div id="export-sessions-list" class="export-sessions-list">
             <p class="muted" style="font-size: 0.8rem; margin: 0;">Sessies laden...</p>
@@ -878,7 +914,7 @@
           </div>
           <div>
             <label for="custom-map-width-m" style="font-size: 0.78rem; font-weight: 600;">Breedte (m)</label>
-            <input id="custom-map-width-m" type="number" min="10" max="500" value="80" style="margin-top: 4px;" />
+            <input id="custom-map-width-m" type="number" min="10" max="1000" value="80" style="margin-top: 4px;" />
           </div>
         </div>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
@@ -890,7 +926,7 @@
 
         <div style="border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px;">
           <h3 style="margin: 0; font-size: 0.88rem;">📍 Kaart downloaden op adres</h3>
-          <p class="muted" style="margin: 0; font-size: 0.78rem;">Zoek op straatnaam en plaats om een satelliet- of stratenkaart van die locatie te downloaden.</p>
+          <p class="muted" style="margin: 0; font-size: 0.78rem;">Zoek op straatnaam en plaats om een kaart te downloaden (laadt 200m boven, onder, links en rechts rondom de locatie).</p>
           <div style="display: grid; grid-template-columns: 1fr auto; gap: 6px;">
             <input id="custom-map-address-query" placeholder="Straatnaam + plaats (bijv. Damrak, Amsterdam)" />
             <button id="btn-search-custom-map-address" type="button" style="min-width: 74px;">Zoek</button>
