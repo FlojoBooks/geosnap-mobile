@@ -31,11 +31,16 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Verify Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          fi
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci || npm install
 
       - name: Sync Capacitor Android
         run: npx cap sync android
@@ -45,21 +50,20 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           VERSION_CODE=$(grep -oP 'versionCode\s+\K\d+' android/app/build.gradle | head -n 1)
-          COMMIT_MSG=$(git log -1 --pretty=%s)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "apk_name=alphatron-geosnap-mobile-${VERSION}-debug.apk" >> "$GITHUB_OUTPUT"
-          echo "commit_msg=$COMMIT_MSG" >> "$GITHUB_OUTPUT"
 
       - name: Build Debug APK
         working-directory: android
         run: |
+          sed -i 's/\r$//' gradlew
           chmod +x gradlew
           ./gradlew assembleDebug
 
       - name: Generate version.json
         run: |
-          node -e "
+          COMMIT_MSG="$(git log -1 --pretty=%s)" node -e "
             const fs = require('fs');
             const data = {
               version: '${{ steps.meta.outputs.version }}',
@@ -71,8 +75,6 @@ jobs:
             };
             fs.writeFileSync('version.json', JSON.stringify(data, null, 2));
           "
-        env:
-          COMMIT_MSG: ${{ steps.meta.outputs.commit_msg }}
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -86,7 +88,7 @@ jobs:
         run: |
           TAG="v${{ steps.meta.outputs.version }}"
           APK_PATH="android/app/build/outputs/apk/debug/${{ steps.meta.outputs.apk_name }}"
-          NOTES="${{ steps.meta.outputs.commit_msg }}"
+          NOTES="$(git log -1 --pretty=%s)"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" version.json --clobber
             gh release edit "$TAG" --title "Alphatron GeoSnap $TAG" --notes "$NOTES" --latest
