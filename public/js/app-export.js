@@ -272,6 +272,9 @@ async function exportSessions(sessionIds, options = {}) {
   if (state.exportBusy) return showToast('Export is al bezig, even geduld...');
 
   state.exportBusy = true;
+  if (typeof logAppBreadcrumb === 'function') {
+    logAppBreadcrumb('EXPORT_START', `${ids.length} sessie(s) geselecteerd`);
+  }
   try {
     const isBatch = ids.length > 1;
     const batchStamp = formatExportStamp(new Date());
@@ -293,6 +296,9 @@ async function exportSessions(sessionIds, options = {}) {
       let sessionZip = null;
       let zipBlob = null;
       try {
+        if (typeof logAppBreadcrumb === 'function') {
+          logAppBreadcrumb('EXPORT_SESSION', `${i + 1}/${ids.length} "${session.name || ''}" (${(session.photos || []).length} foto's)`);
+        }
         showToast(
           isBatch
             ? `Sessie ${i + 1}/${ids.length} exporteren: ${session.name || 'Sessie'}...`
@@ -327,6 +333,9 @@ async function exportSessions(sessionIds, options = {}) {
 
         zipBlob = await sessionZip.generateAsync({ type: 'blob' });
         sessionZip = null;
+        if (typeof logAppBreadcrumb === 'function') {
+          logAppBreadcrumb('EXPORT_ZIP_READY', `${fileName} (${Math.round((zipBlob.size || 0) / 1024)} KB)`);
+        }
 
         const saved = await saveZipBlob(fileName, zipBlob, { shareNow: !isBatch });
         zipBlob = null;
@@ -372,6 +381,9 @@ async function exportSessions(sessionIds, options = {}) {
       showToast(`${exportedEntries.length} sessies opgeslagen in Documenten/${batchFolder}${skipMsg}`);
     }
   } catch (err) {
+    if (typeof recordJsError === 'function') {
+      recordJsError('exportSessions', err);
+    }
     showToast(err.message || 'ZIP export mislukt');
   } finally {
     state.exportBusy = false;

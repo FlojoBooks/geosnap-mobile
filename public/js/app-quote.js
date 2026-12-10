@@ -397,6 +397,7 @@ function openSettingsModal() {
   if ($('set-auto-updates')) $('set-auto-updates').checked = s.autoCheckUpdates !== false;
   if ($('set-github-token')) $('set-github-token').value = s.githubToken || '';
   if ($('settings-update-status')) $('settings-update-status').textContent = `Huidige app-versie: v${typeof APP_VERSION !== 'undefined' ? APP_VERSION : ''}`;
+  if (typeof refreshCrashStatusInSettings === 'function') refreshCrashStatusInSettings();
   updateSettingsServerPreview();
 
   closeDrawer();

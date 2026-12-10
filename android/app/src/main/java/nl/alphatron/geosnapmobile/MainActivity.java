@@ -6,7 +6,9 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        CrashReporterPlugin.installUncaughtExceptionHandler(getApplicationContext());
         registerPlugin(AppUpdaterPlugin.class);
+        registerPlugin(CrashReporterPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

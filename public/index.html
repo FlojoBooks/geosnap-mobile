@@ -28,6 +28,14 @@
         </div>
       </header>
 
+      <div id="crash-detected-banner" style="display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.55); color: var(--text);">
+        <span id="crash-detected-banner-text" style="font-size: 0.84rem; font-weight: 600; flex: 1; min-width: 180px;">⚠️ Vorige sessie is onverwacht gecrasht.</span>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <button id="btn-banner-open-crash" type="button" style="min-height: 34px; padding: 0 12px; font-size: 0.8rem;">🐞 Rapport versturen</button>
+          <button id="btn-banner-dismiss-crash" class="secondary" type="button" style="min-height: 34px; padding: 0 10px; font-size: 0.8rem;">Sluit</button>
+        </div>
+      </div>
+
       <section class="capture-grid">
         <div class="stage">
           <div class="stage-toolbar">
@@ -219,6 +227,7 @@
      <section class="drawer-section" style="border-bottom: 1px solid var(--line); padding-bottom: 15px; margin-bottom: 15px;">
        <button id="btn-show-clients" class="wide" style="font-weight: 600;" type="button">👥 Klanten & Tarieven</button>
        <button id="btn-open-settings-drawer" class="secondary wide" style="margin-top: 8px; font-weight: 600;" type="button">⚙️ Instellingen</button>
+       <button id="btn-open-crash-drawer" class="secondary wide" style="margin-top: 8px; font-weight: 600;" type="button">🐞 Crashrapport versturen</button>
      </section>
  
      <section class="drawer-section">
@@ -864,6 +873,15 @@
           <p id="settings-update-status" class="muted" style="margin: 0; font-size: 0.78rem;"></p>
         </div>
 
+        <div style="border-bottom: 1px solid var(--line); padding-bottom: 12px; display: flex; flex-direction: column; gap: 8px;">
+          <h3 style="margin: 0; font-size: 0.92rem;">🐞 Crashrapport &amp; Diagnose</h3>
+          <p id="settings-crash-status" class="muted" style="margin: 0; font-size: 0.78rem;">Diagnose laden...</p>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+            <button id="btn-open-crash-report" class="secondary" type="button">📄 Bekijk / Deel rapport</button>
+            <button id="btn-quick-copy-crash" class="secondary" type="button">📋 Kopieer rapport</button>
+          </div>
+        </div>
+
         <button id="btn-save-settings" type="button" class="wide">Instellingen opslaan</button>
         <button id="btn-reset-settings" class="secondary wide" type="button">Standaardwaarden herstellen</button>
       </div>
@@ -974,10 +992,39 @@
     </section>
   </div>
 
+  <div id="crash-report-modal" class="modal-backdrop">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="crash-report-modal-title" style="max-width: 560px; width: calc(100% - 28px); max-height: calc(100vh - 28px); display: flex; flex-direction: column; overflow: hidden;">
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow">Diagnose</p>
+          <h2 id="crash-report-modal-title">Crash- &amp; Diagnoserapport</h2>
+        </div>
+        <button id="btn-close-crash-report" class="secondary" type="button">Sluit</button>
+      </div>
+      <div class="modal-body" style="overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 10px;">
+        <p id="crash-report-alert" style="display: none; margin: 0; padding: 10px 12px; border-radius: 8px; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.5); font-size: 0.82rem; line-height: 1.4;"></p>
+        <div>
+          <label for="crash-report-user-note" style="font-size: 0.78rem; font-weight: 600;">Wat was je aan het doen? (optioneel)</label>
+          <input id="crash-report-user-note" placeholder="Bijv. 7 sessies geselecteerd en op Exporteer gedrukt" style="margin-top: 4px;" />
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 200px;">
+          <label for="crash-report-preview" style="font-size: 0.78rem; font-weight: 600;">Rapportinhoud (wachtwoorden &amp; tokens worden automatisch verborgen)</label>
+          <textarea id="crash-report-preview" readonly rows="12" style="width: 100%; min-height: 220px; font-family: monospace; font-size: 0.74rem; line-height: 1.35; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; resize: vertical;"></textarea>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+          <button id="btn-share-crash-report" type="button">📤 Deel rapport (.txt)</button>
+          <button id="btn-copy-crash-report" class="secondary" type="button">📋 Kopieer tekst</button>
+        </div>
+        <button id="btn-clear-crash-reports" class="secondary wide" type="button" style="font-size: 0.8rem;">🗑️ Wis opgeslagen crashlogs</button>
+      </div>
+    </section>
+  </div>
+
   <div id="toast" class="toast"></div>
   <script src="/vendor/leaflet/leaflet.js"></script>
   <script src="/vendor/jszip.min.js"></script>
   <script src="/js/app-core.js"></script>
+  <script src="/js/app-crash.js"></script>
   <script src="/js/app-storage.js"></script>
   <script src="/js/app-image.js"></script>
   <script src="/js/app-camera.js"></script>

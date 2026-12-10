@@ -147,6 +147,45 @@ function bindUI() {
   $('btn-close-update-modal')?.addEventListener('click', () => {
     if (typeof closeUpdateModal === 'function') closeUpdateModal();
   });
+  $('btn-open-crash-drawer')?.addEventListener('click', () => {
+    closeDrawer();
+    if (typeof openCrashReportModal === 'function') openCrashReportModal();
+  });
+  $('btn-open-crash-report')?.addEventListener('click', () => {
+    if (typeof closeSettingsModal === 'function') closeSettingsModal();
+    if (typeof openCrashReportModal === 'function') openCrashReportModal();
+  });
+  $('btn-quick-copy-crash')?.addEventListener('click', () => {
+    if (typeof copyCrashReportToClipboard === 'function') copyCrashReportToClipboard();
+  });
+  $('btn-banner-open-crash')?.addEventListener('click', () => {
+    const banner = $('crash-detected-banner');
+    const summary = banner?.dataset?.summary || '';
+    if (banner) banner.style.display = 'none';
+    if (typeof openCrashReportModal === 'function') openCrashReportModal({ detectedCrash: true, summary });
+  });
+  $('btn-banner-dismiss-crash')?.addEventListener('click', () => {
+    const banner = $('crash-detected-banner');
+    if (banner) banner.style.display = 'none';
+    if (typeof closeCrashReportModal === 'function') closeCrashReportModal(true);
+  });
+  $('btn-close-crash-report')?.addEventListener('click', () => {
+    if (typeof closeCrashReportModal === 'function') closeCrashReportModal(true);
+  });
+  $('btn-share-crash-report')?.addEventListener('click', () => {
+    if (typeof shareCrashReport === 'function') shareCrashReport();
+  });
+  $('btn-copy-crash-report')?.addEventListener('click', () => {
+    if (typeof copyCrashReportToClipboard === 'function') copyCrashReportToClipboard();
+  });
+  $('btn-clear-crash-reports')?.addEventListener('click', () => {
+    if (typeof clearCrashReports === 'function') clearCrashReports();
+  });
+  $('crash-report-user-note')?.addEventListener('input', async () => {
+    if (typeof buildCrashReportText === 'function' && $('crash-report-preview')) {
+      $('crash-report-preview').value = await buildCrashReportText($('crash-report-user-note').value);
+    }
+  });
   $('set-server-16-min')?.addEventListener('input', updateSettingsServerPreview);
   $('set-server-32-min')?.addEventListener('input', updateSettingsServerPreview);
   $('btn-wf-add-cable')?.addEventListener('click', () => addCableSegmentRow('wf-cable-segments-list', 'wf-cable-total'));
@@ -242,6 +281,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (typeof initClients === 'function') initClients();
   setMode('beeld');
   openStartupMapModal();
+  setTimeout(() => {
+    if (typeof logAppBreadcrumb === 'function') {
+      logAppBreadcrumb('APP_START', `v${APP_VERSION} gestart`);
+    }
+    if (typeof checkStartupCrashReport === 'function') {
+      checkStartupCrashReport();
+    }
+  }, 1200);
   setTimeout(() => {
     if (typeof checkForAppUpdates === 'function' && getAppSettings().autoCheckUpdates !== false) {
       checkForAppUpdates({ silent: true });
