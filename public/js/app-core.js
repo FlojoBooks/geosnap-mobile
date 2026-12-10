@@ -201,7 +201,7 @@ function saveClients(clients) {
 const $ = (id) => document.getElementById(id);
 const DB_NAME = 'alphatron-geosnap-mobile';
 const DB_VERSION = 2;
-const APP_VERSION = '0.2.28';
+const APP_VERSION = '0.2.29';
 const UNV_LIVE_INTERVAL_MS = 500;
 const CAMERA_NO_CACHE_HEADERS = {
   'Cache-Control': 'no-cache',
