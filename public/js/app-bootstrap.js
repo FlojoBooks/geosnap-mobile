@@ -123,6 +123,21 @@ function bindUI() {
   $('btn-close-settings-modal')?.addEventListener('click', closeSettingsModal);
   $('btn-save-settings')?.addEventListener('click', saveSettingsFromModal);
   $('btn-reset-settings')?.addEventListener('click', resetSettingsFromModal);
+  $('btn-check-updates-now')?.addEventListener('click', () => {
+    if ($('set-github-token')) {
+      saveAppSettings({
+        autoCheckUpdates: $('set-auto-updates') ? $('set-auto-updates').checked : true,
+        githubToken: $('set-github-token').value.trim()
+      });
+    }
+    if (typeof checkForAppUpdates === 'function') checkForAppUpdates({ silent: false });
+  });
+  $('btn-start-app-update')?.addEventListener('click', () => {
+    if (typeof startAppUpdateDownload === 'function') startAppUpdateDownload();
+  });
+  $('btn-close-update-modal')?.addEventListener('click', () => {
+    if (typeof closeUpdateModal === 'function') closeUpdateModal();
+  });
   $('set-server-16-min')?.addEventListener('input', updateSettingsServerPreview);
   $('set-server-32-min')?.addEventListener('input', updateSettingsServerPreview);
   $('btn-wf-add-cable')?.addEventListener('click', () => addCableSegmentRow('wf-cable-segments-list', 'wf-cable-total'));
@@ -218,6 +233,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (typeof initClients === 'function') initClients();
   setMode('beeld');
   openStartupMapModal();
+  setTimeout(() => {
+    if (typeof checkForAppUpdates === 'function' && getAppSettings().autoCheckUpdates !== false) {
+      checkForAppUpdates({ silent: true });
+    }
+  }, 2000);
 });
 
 function handleVisibilityChange() {

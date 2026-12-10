@@ -1,6 +1,6 @@
 {
   "name": "alphatron-geosnap-mobile",
-  "version": "0.2.26",
+  "version": "0.2.27",
   "description": "Alphatron GeoSnap Mobile Application",
   "main": "public/index.html",
   "scripts": {

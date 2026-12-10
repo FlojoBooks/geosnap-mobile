@@ -100,7 +100,10 @@ const DEFAULT_APP_SETTINGS = {
   defaultConeRange: 20,
   rotateUnv180: true,
   backgroundBeeldCapture: true,
-  unvLiveIntervalMs: 500
+  unvLiveIntervalMs: 500,
+  autoCheckUpdates: true,
+  githubRepo: 'FlojoBooks/geosnap-mobile',
+  githubToken: ''
 };
 
 function getAppSettings() {
@@ -198,7 +201,7 @@ function saveClients(clients) {
 const $ = (id) => document.getElementById(id);
 const DB_NAME = 'alphatron-geosnap-mobile';
 const DB_VERSION = 2;
-const APP_VERSION = '0.2.26';
+const APP_VERSION = '0.2.27';
 const UNV_LIVE_INTERVAL_MS = 500;
 const CAMERA_NO_CACHE_HEADERS = {
   'Cache-Control': 'no-cache',

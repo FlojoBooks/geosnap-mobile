@@ -5,6 +5,7 @@ const { execSync } = require('child_process');
 const root = path.resolve(__dirname, '..');
 const packageJsonPath = path.join(root, 'package.json');
 const appCorePath = path.join(root, 'public', 'js', 'app-core.js');
+const swPath = path.join(root, 'public', 'sw.js');
 const buildGradlePath = path.join(root, 'android', 'app', 'build.gradle');
 const releaseDir = path.join(root, 'releases');
 
@@ -68,7 +69,7 @@ if (newVersion !== oldVersion) {
   fs.writeFileSync(packageJsonPath, updatedPkg, 'utf8');
 }
 
-// 3. Sync APP_VERSION in public/js/app-core.js
+// 3. Sync APP_VERSION in public/js/app-core.js & CACHE_NAME in public/sw.js
 const appCoreRaw = fs.readFileSync(appCorePath, 'utf8');
 const updatedAppCore = appCoreRaw.replace(
   /(const\s+APP_VERSION\s*=\s*')[^']+(')/,
@@ -76,6 +77,16 @@ const updatedAppCore = appCoreRaw.replace(
 );
 if (updatedAppCore !== appCoreRaw) {
   fs.writeFileSync(appCorePath, updatedAppCore, 'utf8');
+}
+if (fs.existsSync(swPath)) {
+  const swRaw = fs.readFileSync(swPath, 'utf8');
+  const updatedSw = swRaw.replace(
+    /(const\s+CACHE_NAME\s*=\s*'alphatron-geosnap-mobile-shell-)[^']+(')/,
+    `$1v${newVersion}$2`
+  );
+  if (updatedSw !== swRaw) {
+    fs.writeFileSync(swPath, updatedSw, 'utf8');
+  }
 }
 
 // 4. Update versionCode & versionName in android/app/build.gradle

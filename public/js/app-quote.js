@@ -394,6 +394,9 @@ function openSettingsModal() {
   $('set-unv-interval').value = s.unvLiveIntervalMs;
   $('set-bg-beeld').checked = s.backgroundBeeldCapture !== false;
   $('set-rotate-unv').checked = s.rotateUnv180 !== false;
+  if ($('set-auto-updates')) $('set-auto-updates').checked = s.autoCheckUpdates !== false;
+  if ($('set-github-token')) $('set-github-token').value = s.githubToken || '';
+  if ($('settings-update-status')) $('settings-update-status').textContent = `Huidige app-versie: v${typeof APP_VERSION !== 'undefined' ? APP_VERSION : ''}`;
   updateSettingsServerPreview();
 
   closeDrawer();
@@ -427,7 +430,9 @@ function saveSettingsFromModal() {
     defaultConeRange: Math.max(5, Math.min(80, Number($('set-default-range').value || 20))),
     unvLiveIntervalMs: Math.max(250, Math.min(5000, Number($('set-unv-interval').value || 500))),
     backgroundBeeldCapture: $('set-bg-beeld').checked,
-    rotateUnv180: $('set-rotate-unv').checked
+    rotateUnv180: $('set-rotate-unv').checked,
+    autoCheckUpdates: $('set-auto-updates') ? $('set-auto-updates').checked : true,
+    githubToken: $('set-github-token') ? $('set-github-token').value.trim() : ''
   });
 
   if ($('session-surveyor') && !state.session) $('session-surveyor').value = saved.defaultSurveyor;

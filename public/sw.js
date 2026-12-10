@@ -1,4 +1,4 @@
-const CACHE_NAME = 'alphatron-geosnap-mobile-shell-v19';
+const CACHE_NAME = 'alphatron-geosnap-mobile-shell-v0.2.27';
 const TILE_CACHE_NAME = 'alphatron-geosnap-mobile-tiles-v1';
 const APP_SHELL = [
   '/',
@@ -13,7 +13,10 @@ const APP_SHELL = [
   '/js/app-gps.js',
   '/js/app-gallery.js',
   '/js/app-export.js',
+  '/js/app-quote.js',
+  '/js/app-clients.js',
   '/js/app-map.js',
+  '/js/app-updater.js',
   '/js/app-bootstrap.js',
   '/vendor/jszip.min.js',
   '/vendor/leaflet/leaflet.css',
@@ -61,7 +64,7 @@ self.addEventListener('fetch', event => {
     );
     return;
   }
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/')) return;
+  if (event.request.method !== 'GET' || url.hostname === 'api.github.com' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/')) return;
   event.respondWith(
     caches.match(event.request).then(cached => cached || fetch(event.request))
   );
