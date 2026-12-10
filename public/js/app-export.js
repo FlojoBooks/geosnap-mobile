@@ -108,7 +108,7 @@ function updateExportSelectionSummary() {
     summaryEl.textContent = selectedCount === 1
       ? '1 sessie geselecteerd (standaard ZIP)'
       : selectedCount > 1
-        ? `${selectedCount} sessies geselecteerd (aparte ZIP per sessie in Documenten + direct delen)`
+        ? `${selectedCount} sessies geselecteerd (1 grote ZIP met eigen submap per sessie)`
         : 'Selecteer minstens 1 sessie om te exporteren';
   }
   if (toggleBtn) {
@@ -168,9 +168,93 @@ async function exportSession(options = {}) {
   return await exportSessions([state.session.id], options);
 }
 
-async function addSessionToZip(zipRoot, session, options = {}) {
+function getNativeZipPlugin() {
+  return window.Capacitor?.Plugins?.NativeZip || null;
+}
+
+function createExportZipWriter(fileName) {
+  const nativeZip = isNativeMobileApp() ? getNativeZipPlugin() : null;
+
+  if (nativeZip) {
+    // 1.2 MB chunks (veelvoud van 3 bytes zodat base64 exact aansluit)
+    const INLINE_LIMIT = 1228800;
+    const CHUNK_SIZE = 1228800;
+    let opened = false;
+
+    return {
+      isNative: true,
+      async open() {
+        const res = await nativeZip.beginZip({ fileName });
+        opened = true;
+        return res;
+      },
+      async addText(entryPath, text) {
+        await nativeZip.addTextEntry({ entryPath, text: String(text ?? '') });
+      },
+      async addBlob(entryPath, blob) {
+        if (!blob) return;
+        if (blob.size <= INLINE_LIMIT) {
+          const base64 = await blobChunkToBase64(blob);
+          await nativeZip.addBinaryEntry({ entryPath, base64 });
+          return;
+        }
+        await nativeZip.beginBinaryEntry({ entryPath });
+        let offset = 0;
+        while (offset < blob.size) {
+          const slice = blob.slice(offset, offset + CHUNK_SIZE);
+          const base64 = await blobChunkToBase64(slice);
+          await nativeZip.appendBinaryChunk({ base64 });
+          offset += CHUNK_SIZE;
+        }
+        await nativeZip.commitBinaryEntry();
+      },
+      async finish() {
+        if (!opened) return null;
+        opened = false;
+        return await nativeZip.finishZip();
+      },
+      async abort() {
+        if (!opened) return;
+        opened = false;
+        try { await nativeZip.abortZip(); } catch {}
+      }
+    };
+  }
+
+  // Fallback voor desktop-browser (JSZip)
+  if (!window.JSZip) throw new Error('ZIP module niet geladen');
+  const zip = new JSZip();
+  return {
+    isNative: false,
+    async open() {
+      return { fileName };
+    },
+    async addText(entryPath, text) {
+      zip.file(entryPath, String(text ?? ''), { compression: 'DEFLATE' });
+    },
+    async addBlob(entryPath, blob) {
+      if (!blob) return;
+      zip.file(entryPath, blob, { compression: 'STORE' });
+    },
+    async finish() {
+      const zipBlob = await zip.generateAsync({ type: 'blob' });
+      const saved = await saveZipBlob(fileName, zipBlob, { shareNow: true });
+      return {
+        fileName: saved?.fileName || fileName,
+        uri: saved?.uri || '',
+        sizeBytes: zipBlob.size
+      };
+    },
+    async abort() {}
+  };
+}
+
+async function addSessionToZipWriter(writer, folderPrefix, session, options = {}) {
   const photos = withReferenceNumbers(session.photos || []);
   if (!photos.length) return { exported: false, reason: 'Geen foto\'s', photoCount: 0 };
+
+  const prefix = folderPrefix ? `${folderPrefix.replace(/\/+$/, '')}/` : '';
+  const entry = (relPath) => `${prefix}${relPath}`;
 
   const cameraPhotos = photos.filter(photo => photo.type === 'beeld' && photo.latitude != null && photo.longitude != null);
   const parkingPhotos = photos.filter(photo => photo.special_kind === 'parking' && photo.latitude != null && photo.longitude != null);
@@ -186,22 +270,26 @@ async function addSessionToZip(zipRoot, session, options = {}) {
 
   const maps = await buildExportMapPngs(session, cleanPhotos, { markerSize });
 
-  zipRoot.file('kaart/kaart_met_cones.png', maps.withCones, { compression: 'STORE' });
-  zipRoot.file('kaart/kaart_zonder_cones.png', maps.sessionOnly, { compression: 'STORE' });
+  await writer.addBlob(entry('kaart/kaart_met_cones.png'), maps.withCones);
+  maps.withCones = null;
+  await writer.addBlob(entry('kaart/kaart_zonder_cones.png'), maps.sessionOnly);
+  maps.sessionOnly = null;
 
   const floorPhotosManifest = {};
   for (const [floor, floorMap] of Object.entries(maps.floors)) {
     const metConesPath = `kaart/kaart_${floor}_met_cones.png`;
     const zonderConesPath = `kaart/kaart_${floor}_zonder_cones.png`;
-    zipRoot.file(metConesPath, floorMap.withCones, { compression: 'STORE' });
-    zipRoot.file(zonderConesPath, floorMap.sessionOnly, { compression: 'STORE' });
+    await writer.addBlob(entry(metConesPath), floorMap.withCones);
+    floorMap.withCones = null;
+    await writer.addBlob(entry(zonderConesPath), floorMap.sessionOnly);
+    floorMap.sessionOnly = null;
     floorPhotosManifest[floor] = {
       with_cones: metConesPath,
       without_cones: zonderConesPath
     };
   }
 
-  zipRoot.file('manifest.json', JSON.stringify({
+  await writer.addText(entry('manifest.json'), JSON.stringify({
     export_version: 1,
     export_date: new Date().toISOString(),
     app: 'Alphatron GeoSnap Mobile',
@@ -212,24 +300,24 @@ async function addSessionToZip(zipRoot, session, options = {}) {
       without_cones: 'kaart/kaart_zonder_cones.png',
       floors: floorPhotosManifest
     }
-  }, null, 2), { compression: 'DEFLATE' });
+  }, null, 2));
 
-  zipRoot.file('photos.csv', buildPhotosCsv(cleanPhotos), { compression: 'DEFLATE' });
-  zipRoot.file('opmerkingen.txt', buildNotesText(session, cleanPhotos), { compression: 'DEFLATE' });
-  zipRoot.file('kaart/camera_cones.geojson', JSON.stringify(buildCameraGeoJson(cleanPhotos), null, 2), { compression: 'DEFLATE' });
+  await writer.addText(entry('photos.csv'), buildPhotosCsv(cleanPhotos));
+  await writer.addText(entry('opmerkingen.txt'), buildNotesText(session, cleanPhotos));
+  await writer.addText(entry('kaart/camera_cones.geojson'), JSON.stringify(buildCameraGeoJson(cleanPhotos), null, 2));
 
-  // Geef Blobs direct door met STORE (JPEG/PNG zijn al gecomprimeerd -> bespaart enorm veel RAM & CPU)
+  // Stream elke foto direct weg naar de ZIP op schijf (geen volledige ZIP in RAM)
   for (const photo of photos) {
     if (!photo.blob) continue;
     const name = photoExportName(photo);
-    zipRoot.file(`fotos/${name}`, photo.blob, { compression: 'STORE' });
+    await writer.addBlob(entry(`fotos/${name}`), photo.blob);
   }
 
   if (Array.isArray(session.custom_maps)) {
     for (const cm of session.custom_maps) {
       if (!cm.blob) continue;
       const floorSlug = sanitizeFileName(cm.floor === 'all' ? 'algemeen' : cm.floor);
-      zipRoot.file(`kaart/custom_kaart_${floorSlug}.jpg`, cm.blob, { compression: 'STORE' });
+      await writer.addBlob(entry(`kaart/custom_kaart_${floorSlug}.jpg`), cm.blob);
     }
   }
 
@@ -251,7 +339,7 @@ async function addSessionToZip(zipRoot, session, options = {}) {
         markerSize
       });
       if (cropBlob) {
-        zipRoot.file(`locatie_kaarten/camera_${camPhoto.camera_number}.png`, cropBlob, { compression: 'STORE' });
+        await writer.addBlob(entry(`locatie_kaarten/camera_${camPhoto.camera_number}.png`), cropBlob);
       }
     } catch (err) {
       console.error('Fout bij genereren locatiekaart voor camera ' + camPhoto.camera_number, err);
@@ -268,45 +356,75 @@ async function addSessionToZip(zipRoot, session, options = {}) {
 async function exportSessions(sessionIds, options = {}) {
   const ids = Array.isArray(sessionIds) ? sessionIds.filter(Boolean) : [];
   if (!ids.length) return showToast('Selecteer minstens één sessie om te exporteren');
-  if (!window.JSZip) return showToast('ZIP module niet geladen');
+  if (!isNativeMobileApp() && !window.JSZip) return showToast('ZIP module niet geladen');
   if (state.exportBusy) return showToast('Export is al bezig, even geduld...');
 
   state.exportBusy = true;
   if (typeof logAppBreadcrumb === 'function') {
-    logAppBreadcrumb('EXPORT_START', `${ids.length} sessie(s) geselecteerd`);
+    logAppBreadcrumb('EXPORT_START', `${ids.length} sessie(s) geselecteerd (1 gecombineerde ZIP)`);
   }
+
+  let writer = null;
   try {
     const isBatch = ids.length > 1;
     const batchStamp = formatExportStamp(new Date());
-    const batchFolder = `GeoSnap-Export-${batchStamp}`;
     const exportedEntries = [];
     const skippedEntries = [];
-    const savedUris = [];
-    const usedNames = new Set();
+    const usedFolders = new Set();
 
-    // Verwerk elke sessie apart en schrijf direct weg in chunks zodat RAM laag blijft (geen crash bij veel sessies)
+    // Bepaal bestandsnaam van de ZIP
+    let zipFileName;
+    let firstSessionPrefetch = null;
+    if (isBatch) {
+      zipFileName = `GeoSnap-Export-${batchStamp}.zip`;
+    } else {
+      firstSessionPrefetch = await localApi.getSession(ids[0]);
+      if (!firstSessionPrefetch.success || !firstSessionPrefetch.data) {
+        return showToast('Sessie niet gevonden');
+      }
+      const slug = sanitizeFileName(firstSessionPrefetch.data.name || 'sessie');
+      zipFileName = `${slug}-${batchStamp}.zip`;
+    }
+
+    writer = createExportZipWriter(zipFileName);
+    await writer.open();
+    if (typeof logAppBreadcrumb === 'function') {
+      logAppBreadcrumb('EXPORT_OPEN', `${zipFileName} (${writer.isNative ? 'NativeZip streaming' : 'JSZip'})`);
+    }
+
+    // Stream sessie voor sessie rechtstreeks in 1 grote ZIP (RAM blijft minimaal)
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i];
-      const result = await localApi.getSession(id);
+      const result = (i === 0 && firstSessionPrefetch) ? firstSessionPrefetch : await localApi.getSession(id);
+      firstSessionPrefetch = null;
       if (!result.success || !result.data) {
         skippedEntries.push({ id, reason: 'Sessie niet gevonden' });
         continue;
       }
       const session = result.data;
-      let sessionZip = null;
-      let zipBlob = null;
       try {
         if (typeof logAppBreadcrumb === 'function') {
           logAppBreadcrumb('EXPORT_SESSION', `${i + 1}/${ids.length} "${session.name || ''}" (${(session.photos || []).length} foto's)`);
         }
         showToast(
           isBatch
-            ? `Sessie ${i + 1}/${ids.length} exporteren: ${session.name || 'Sessie'}...`
+            ? `Sessie ${i + 1}/${ids.length} toevoegen aan ZIP: ${session.name || 'Sessie'}...`
             : 'ZIP export maken...'
         );
 
-        sessionZip = new JSZip();
-        const outcome = await addSessionToZip(sessionZip, session, options);
+        let folderPrefix = '';
+        if (isBatch) {
+          const prefixNum = String(exportedEntries.length + 1).padStart(2, '0');
+          const baseSlug = sanitizeFileName(session.name || `sessie-${exportedEntries.length + 1}`);
+          let candidate = `${prefixNum}_${baseSlug}`;
+          let suffix = 2;
+          while (usedFolders.has(candidate)) {
+            candidate = `${prefixNum}_${baseSlug}_${suffix++}`;
+          }
+          folderPrefix = candidate;
+        }
+
+        const outcome = await addSessionToZipWriter(writer, folderPrefix, session, options);
         if (!outcome.exported) {
           skippedEntries.push({
             id: session.id,
@@ -315,72 +433,82 @@ async function exportSessions(sessionIds, options = {}) {
           });
           continue;
         }
+        if (folderPrefix) usedFolders.add(folderPrefix);
 
-        const baseSlug = sanitizeFileName(session.name || `sessie-${i + 1}`);
-        let fileName;
-        if (isBatch) {
-          const prefix = String(i + 1).padStart(2, '0');
-          let candidate = `${prefix}_${baseSlug}.zip`;
-          let suffix = 2;
-          while (usedNames.has(candidate)) {
-            candidate = `${prefix}_${baseSlug}_${suffix++}.zip`;
-          }
-          usedNames.add(candidate);
-          fileName = `${batchFolder}/${candidate}`;
-        } else {
-          fileName = `${baseSlug}-${batchStamp}.zip`;
-        }
-
-        zipBlob = await sessionZip.generateAsync({ type: 'blob' });
-        sessionZip = null;
-        if (typeof logAppBreadcrumb === 'function') {
-          logAppBreadcrumb('EXPORT_ZIP_READY', `${fileName} (${Math.round((zipBlob.size || 0) / 1024)} KB)`);
-        }
-
-        const saved = await saveZipBlob(fileName, zipBlob, { shareNow: !isBatch });
-        zipBlob = null;
-
-        if (saved && saved.uri) savedUris.push(saved.uri);
         exportedEntries.push({
           id: session.id,
           name: session.name || '',
+          client_name: outcome.session?.client_name || '',
           location: session.location || '',
-          file: fileName,
+          folder: folderPrefix || '/',
           photo_count: outcome.photoCount
         });
       } finally {
-        sessionZip = null;
-        zipBlob = null;
         (session.photos || []).forEach(photo => {
           if (photo.filename) URL.revokeObjectURL(photo.filename);
         });
         // Geef Android WebView GC kort ruimte tussen sessies
-        await new Promise(resolve => setTimeout(resolve, 80));
+        await new Promise(resolve => setTimeout(resolve, 60));
       }
     }
 
     if (!exportedEntries.length) {
+      await writer.abort();
+      writer = null;
       return showToast('Geen foto\'s gevonden in de geselecteerde sessie(s)');
     }
 
     if (isBatch) {
+      await writer.addText('overzicht.json', JSON.stringify({
+        export_version: 2,
+        export_date: new Date().toISOString(),
+        app: 'Alphatron GeoSnap Mobile',
+        session_count: exportedEntries.length,
+        sessions: exportedEntries,
+        skipped_sessions: skippedEntries
+      }, null, 2));
+    }
+
+    const done = await writer.finish();
+    writer = null;
+
+    const sizeMb = done?.sizeBytes ? ` (${(done.sizeBytes / (1024 * 1024)).toFixed(1)} MB)` : '';
+    if (typeof logAppBreadcrumb === 'function') {
+      logAppBreadcrumb('EXPORT_DONE', `${zipFileName}${sizeMb} — ${exportedEntries.length} sessie(s)`);
+    }
+
+    if (done && isNativeMobileApp() && done.uri) {
       const share = window.Capacitor?.Plugins?.Share;
-      if (isNativeMobileApp() && share && savedUris.length) {
+      if (share) {
         try {
           await share.share({
-            title: `GeoSnap export (${exportedEntries.length} sessies)`,
-            text: `${exportedEntries.length} sessies opgeslagen in Documenten/${batchFolder}`,
-            files: savedUris,
-            dialogTitle: `Deel ${exportedEntries.length} sessie-ZIPs`
+            title: isBatch
+              ? `GeoSnap export (${exportedEntries.length} sessies)`
+              : 'GeoSnap sessie export',
+            text: `${done.fileName || zipFileName}${sizeMb}`,
+            url: done.uri,
+            dialogTitle: isBatch
+              ? `Deel ZIP (${exportedEntries.length} sessies)`
+              : 'Exporteer ZIP'
           });
         } catch {
-          // Gebruiker annuleerde delen; bestanden staan al veilig in Documenten
+          // Gebruiker annuleerde delen; ZIP staat veilig in Documenten
         }
       }
       const skipMsg = skippedEntries.length ? ` (${skippedEntries.length} lege overgeslagen)` : '';
-      showToast(`${exportedEntries.length} sessies opgeslagen in Documenten/${batchFolder}${skipMsg}`);
+      showToast(
+        isBatch
+          ? `1 grote ZIP met ${exportedEntries.length} sessies opgeslagen in Documenten/${done.fileName || zipFileName}${sizeMb}${skipMsg}`
+          : `ZIP opgeslagen: ${done.fileName || zipFileName}${sizeMb}`
+      );
+    } else if (!isNativeMobileApp() && isBatch) {
+      const skipMsg = skippedEntries.length ? ` (${skippedEntries.length} lege overgeslagen)` : '';
+      showToast(`1 grote ZIP met ${exportedEntries.length} sessies gedownload${sizeMb}${skipMsg}`);
     }
   } catch (err) {
+    if (writer) {
+      try { await writer.abort(); } catch {}
+    }
     if (typeof recordJsError === 'function') {
       recordJsError('exportSessions', err);
     }

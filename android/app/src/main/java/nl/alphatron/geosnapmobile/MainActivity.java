@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
         CrashReporterPlugin.installUncaughtExceptionHandler(getApplicationContext());
         registerPlugin(AppUpdaterPlugin.class);
         registerPlugin(CrashReporterPlugin.class);
+        registerPlugin(NativeZipPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
