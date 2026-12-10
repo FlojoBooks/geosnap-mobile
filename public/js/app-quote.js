@@ -44,13 +44,96 @@ function setQuoteTab(tab) {
 
 function populateCableSelects() {
   const types = getCableTypes();
-  const wfSelect = $('wf-cable-type');
-  const noteSelect = $('note-cable-type');
-  
   const optionsHtml = types.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
-  
-  if (wfSelect) wfSelect.innerHTML = optionsHtml;
-  if (noteSelect) noteSelect.innerHTML = optionsHtml;
+  document.querySelectorAll('.cable-segment-type').forEach(sel => {
+    const current = sel.value;
+    sel.innerHTML = optionsHtml;
+    if (current && types.includes(current)) sel.value = current;
+  });
+}
+
+function renderCableSegmentsEditor(listId, totalId, segments) {
+  const listEl = $(listId);
+  if (!listEl) return;
+  listEl.innerHTML = '';
+  const rows = (Array.isArray(segments) && segments.length)
+    ? segments
+    : [{ type: getCableTypes()[0] || 'Hostalliet', length: 0 }];
+  rows.forEach(seg => addCableSegmentRow(listId, totalId, seg.type, seg.length));
+  updateCableSegmentsTotal(listId, totalId);
+}
+
+function addCableSegmentRow(listId, totalId, initialType, initialLength = 0) {
+  const listEl = $(listId);
+  if (!listEl) return;
+  const types = getCableTypes();
+  const row = document.createElement('div');
+  row.className = 'cable-segment-row';
+
+  const select = document.createElement('select');
+  select.className = 'cable-segment-type';
+  select.innerHTML = types.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+  if (initialType && types.includes(initialType)) {
+    select.value = initialType;
+  } else if (initialType) {
+    const opt = document.createElement('option');
+    opt.value = initialType;
+    opt.textContent = initialType;
+    select.appendChild(opt);
+    select.value = initialType;
+  }
+
+  const input = document.createElement('input');
+  input.className = 'cable-segment-length';
+  input.type = 'number';
+  input.min = '0';
+  input.placeholder = 'Meters';
+  input.value = Number(initialLength || 0);
+  input.addEventListener('input', () => updateCableSegmentsTotal(listId, totalId));
+
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'secondary danger cable-segment-remove';
+  removeBtn.title = 'Verwijder materiaal';
+  removeBtn.textContent = '×';
+  removeBtn.addEventListener('click', () => {
+    if (listEl.querySelectorAll('.cable-segment-row').length > 1) {
+      row.remove();
+      updateCableSegmentsTotal(listId, totalId);
+    } else {
+      input.value = 0;
+      updateCableSegmentsTotal(listId, totalId);
+    }
+  });
+
+  row.appendChild(select);
+  row.appendChild(input);
+  row.appendChild(removeBtn);
+  listEl.appendChild(row);
+  updateCableSegmentsTotal(listId, totalId);
+}
+
+function updateCableSegmentsTotal(listId, totalId) {
+  const totalEl = $(totalId);
+  if (!totalEl) return;
+  const segments = readCableSegmentsFromEditor(listId);
+  const total = segments.reduce((sum, seg) => sum + seg.length, 0);
+  totalEl.textContent = `Totaal: ${total} m`;
+}
+
+function readCableSegmentsFromEditor(listId) {
+  const listEl = $(listId);
+  if (!listEl) return [];
+  const rows = listEl.querySelectorAll('.cable-segment-row');
+  const result = [];
+  rows.forEach(row => {
+    const typeEl = row.querySelector('.cable-segment-type');
+    const lenEl = row.querySelector('.cable-segment-length');
+    const type = typeEl ? typeEl.value : '';
+    const length = Math.max(0, Number(lenEl ? lenEl.value : 0));
+    if (type) result.push({ type, length });
+  });
+  return result;
 }
 
 function populateConnectedToSelect(selectEl) {
@@ -183,26 +266,61 @@ function renderQuoteTable() {
     return;
   }
   
-  tableBody.innerHTML = camNumbers.map(camNum => {
+  const materialTotals = {};
+  let grandTotalMeters = 0;
+
+  const camRows = camNumbers.map(camNum => {
     const photos = state.photos.filter(p => Number(p.camera_number) === camNum);
     const mainPhoto = photos.find(p => p.type === 'beeld') || photos.find(p => p.type === 'locatie');
-    
-    const cableType = mainPhoto ? (mainPhoto.cable_type || '') : '';
-    const cableLength = mainPhoto ? (mainPhoto.cable_length || 0) : 0;
-    
+    const segments = getPhotoCableSegments(mainPhoto).filter(s => s.length > 0);
+    const summary = summarizeCableSegments(segments);
+
+    segments.forEach(seg => {
+      materialTotals[seg.type] = (materialTotals[seg.type] || 0) + seg.length;
+    });
+    grandTotalMeters += summary.cable_length;
+
+    const materialDesc = segments.length
+      ? segments.map(seg => `${seg.length}m ${seg.type}`).join(' + ')
+      : (mainPhoto?.cable_type || 'Geen kabel opgegeven');
+
     return `
       <tr>
         <td style="padding: 8px 4px;">CAM-${String(camNum).padStart(3, '0')}</td>
-        <td style="padding: 8px 4px;">${escapeHtml(cableType || 'Geen kabel opgegeven')}</td>
-        <td style="padding: 8px 4px; text-align: right;">${cableLength} m</td>
+        <td style="padding: 8px 4px;">${escapeHtml(materialDesc)}</td>
+        <td style="padding: 8px 4px; text-align: right;">${summary.cable_length} m</td>
       </tr>
     `;
   }).join('');
+
+  const materialSummaryRows = Object.entries(materialTotals).map(([mat, len]) => `
+    <tr style="background: rgba(255,255,255,0.03); font-size: 0.82rem;">
+      <td style="padding: 6px 4px;"><em>Totaal</em></td>
+      <td style="padding: 6px 4px;"><strong>${escapeHtml(mat)}</strong></td>
+      <td style="padding: 6px 4px; text-align: right;"><strong>${len} m</strong></td>
+    </tr>
+  `).join('');
+
+  tableBody.innerHTML = camRows + materialSummaryRows;
+  if (totalPriceEl) totalPriceEl.textContent = `${grandTotalMeters} m totaal`;
+}
+
+function getRecommendedServerChannels(totalCams) {
+  const count = Number(totalCams || 0);
+  if (count <= 0) return 'geen';
+  const settings = getAppSettings();
+  const min16 = Math.max(2, Number(settings.server16MinCams || 7));
+  const min32 = Math.max(min16 + 1, Number(settings.server32MinCams || 15));
+  if (count >= min32) return '32';
+  if (count >= min16) return '16';
+  return '8';
 }
 
 function openConfigureModal() {
   if (!state.session) return showToast('Start of open eerst een sessie');
   
+  const settings = getAppSettings();
+
   // Collect all camera numbers in the session
   const camNumbers = Array.from(
     new Set(
@@ -214,25 +332,115 @@ function openConfigureModal() {
   
   const totalCams = camNumbers.length;
   $('cfg-total-cams').textContent = totalCams;
+
+  // Detect switches from photos if present
+  const detectedSwitches = Array.from(
+    new Set(
+      state.photos
+        .filter(p => p.special_kind && p.special_kind.startsWith('switch_'))
+        .map(p => p.special_kind)
+    )
+  );
   
-  // Load saved config or use defaults
+  // Load saved config or auto-fill smart defaults from session & settings
+  const hasSavedConfig = Boolean(state.session.quote_config);
   const config = state.session.quote_config || {};
+  const savedTotal = Number(config.std_cams || 0) + Number(config.lift_cams || 0);
+  const camsChanged = hasSavedConfig && savedTotal !== totalCams;
   
-  setRadioValue('cfg-new-install', config.new_install || 'ja');
-  $('cfg-std-cams').value = config.std_cams !== undefined ? config.std_cams : totalCams;
-  $('cfg-lift-cams').value = config.lift_cams !== undefined ? config.lift_cams : 0;
+  setRadioValue('cfg-new-install', config.new_install || settings.defaultNewInstall || 'ja');
+
+  let liftCams = config.lift_cams !== undefined ? Number(config.lift_cams) : 0;
+  if (liftCams > totalCams) liftCams = totalCams;
+  let stdCams = (hasSavedConfig && !camsChanged && config.std_cams !== undefined)
+    ? Number(config.std_cams)
+    : Math.max(0, totalCams - liftCams);
+
+  $('cfg-std-cams').value = stdCams;
+  $('cfg-lift-cams').value = liftCams;
   $('cfg-wall-brackets').value = config.wall_brackets || 0;
   $('cfg-coax-converters').value = config.coax_converters || 0;
-  $('cfg-server-channels').value = config.server_channels || 'geen';
-  setRadioValue('cfg-subswitch-needed', config.subswitch_needed || 'nee');
-  $('cfg-subswitch-qty').value = config.subswitch_qty || 1;
-  $('cfg-cabinet-type').value = config.cabinet_type || 'geen';
+
+  // Automatisch server kanaalkeuze op basis van instellingen
+  const recommendedServer = getRecommendedServerChannels(totalCams);
+  const useRecommendedServer = !hasSavedConfig || camsChanged || !config.server_channels || (config.server_channels === 'geen' && totalCams > 0);
+  $('cfg-server-channels').value = useRecommendedServer ? recommendedServer : config.server_channels;
+
+  const defaultSubswitchNeeded = detectedSwitches.length > 0 ? 'ja' : 'nee';
+  setRadioValue('cfg-subswitch-needed', config.subswitch_needed || defaultSubswitchNeeded);
+  $('cfg-subswitch-qty').value = config.subswitch_qty || Math.max(1, detectedSwitches.length);
+
+  // Automatisch standaard kasttype selecteren (standaard: middel / 450mm diep)
+  const defaultCabinet = settings.defaultCabinetType || 'middel';
+  $('cfg-cabinet-type').value = (hasSavedConfig && config.cabinet_type) ? config.cabinet_type : defaultCabinet;
   
   // Update view toggles
   updateConfigureModalVisibility();
   
   $('configure-quote-modal').classList.add('open');
   document.body.classList.add('modal-open');
+}
+
+// App Settings Modal controller
+function openSettingsModal() {
+  const s = getAppSettings();
+  $('set-server-16-min').value = s.server16MinCams;
+  $('set-server-32-min').value = s.server32MinCams;
+  $('set-default-cabinet').value = s.defaultCabinetType || 'middel';
+  $('set-default-new-install').value = s.defaultNewInstall || 'ja';
+  $('set-default-surveyor').value = s.defaultSurveyor || '';
+  $('set-default-fov').value = s.defaultConeFov;
+  $('set-default-range').value = s.defaultConeRange;
+  $('set-unv-interval').value = s.unvLiveIntervalMs;
+  $('set-bg-beeld').checked = s.backgroundBeeldCapture !== false;
+  $('set-rotate-unv').checked = s.rotateUnv180 !== false;
+  updateSettingsServerPreview();
+
+  closeDrawer();
+  $('settings-modal').classList.add('open');
+  document.body.classList.add('modal-open');
+}
+
+function closeSettingsModal() {
+  $('settings-modal')?.classList.remove('open');
+  document.body.classList.remove('modal-open');
+}
+
+function updateSettingsServerPreview() {
+  const preview = $('set-server-preview');
+  if (!preview) return;
+  const min16 = Math.max(2, Number($('set-server-16-min')?.value || 7));
+  const min32 = Math.max(min16 + 1, Number($('set-server-32-min')?.value || 15));
+  preview.textContent = `1 t/m ${min16 - 1} cams → 8ch · ${min16} t/m ${min32 - 1} cams → 16ch · vanaf ${min32} cams → 32ch`;
+}
+
+function saveSettingsFromModal() {
+  const min16 = Math.max(2, Number($('set-server-16-min').value || 7));
+  const min32 = Math.max(min16 + 1, Number($('set-server-32-min').value || 15));
+  const saved = saveAppSettings({
+    server16MinCams: min16,
+    server32MinCams: min32,
+    defaultCabinetType: $('set-default-cabinet').value || 'middel',
+    defaultNewInstall: $('set-default-new-install').value || 'ja',
+    defaultSurveyor: $('set-default-surveyor').value.trim() || 'CHS',
+    defaultConeFov: Math.max(20, Math.min(140, Number($('set-default-fov').value || 90))),
+    defaultConeRange: Math.max(5, Math.min(80, Number($('set-default-range').value || 20))),
+    unvLiveIntervalMs: Math.max(250, Math.min(5000, Number($('set-unv-interval').value || 500))),
+    backgroundBeeldCapture: $('set-bg-beeld').checked,
+    rotateUnv180: $('set-rotate-unv').checked
+  });
+
+  if ($('session-surveyor') && !state.session) $('session-surveyor').value = saved.defaultSurveyor;
+  if (state.mode === 'beeld' && state.liveTimer) startUnvLive();
+
+  closeSettingsModal();
+  showToast('Instellingen opgeslagen');
+}
+
+function resetSettingsFromModal() {
+  resetAppSettings();
+  openSettingsModal();
+  showToast('Standaardwaarden hersteld');
 }
 
 function closeConfigureModal() {

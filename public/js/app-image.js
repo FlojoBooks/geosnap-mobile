@@ -72,7 +72,7 @@ async function rotateImageBlob(blob, degrees = 180, quality = .94) {
   }
 }
 
-async function drawBlobToCanvas(blob, canvas) {
+async function drawBlobToCanvas(blob, canvas, rotateDeg = 0) {
   const bitmap = await createImageBitmap(blob);
   try {
     const rect = canvas.getBoundingClientRect();
@@ -87,9 +87,17 @@ async function drawBlobToCanvas(blob, canvas) {
     const drawHeight = bitmap.height * scale;
     const x = (width - drawWidth) / 2;
     const y = (height - drawHeight) / 2;
+    ctx.save();
     ctx.fillStyle = '#111827';
     ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(bitmap, x, y, drawWidth, drawHeight);
+    if (rotateDeg) {
+      ctx.translate(width / 2, height / 2);
+      ctx.rotate((rotateDeg * Math.PI) / 180);
+      ctx.drawImage(bitmap, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
+    } else {
+      ctx.drawImage(bitmap, x, y, drawWidth, drawHeight);
+    }
+    ctx.restore();
   } finally {
     bitmap.close?.();
   }

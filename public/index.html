@@ -23,6 +23,7 @@
         <div class="statusline">
           <span id="server-status">Server controleren</span>
           <span id="gps-status">GPS zoeken</span>
+          <button id="btn-open-settings" class="menu-btn" type="button" title="Instellingen" aria-label="Instellingen">&#9881;</button>
           <button id="btn-menu" class="menu-btn" type="button" aria-label="Menu">&#9776;</button>
         </div>
       </header>
@@ -71,6 +72,7 @@
           <section class="panel">
             <div class="panel-title">Actieve sessie</div>
             <p id="active-session" class="muted">Geen sessie actief</p>
+            <button id="btn-edit-session" class="secondary wide" style="margin-bottom: 8px; display: none;" type="button">✏️ Schouwgegevens wijzigen</button>
             <button id="btn-export-session" class="secondary wide" type="button">Exporteer sessie</button>
             <button id="btn-show-quote" class="secondary wide" style="margin-top: 8px;" type="button">Offerte / Prijsopgave</button>
             <button id="btn-configure-quote" class="secondary wide" style="margin-top: 8px;" type="button">⚙ Configureer Offerte</button>
@@ -81,8 +83,11 @@
             <div class="field-row">
               <label>CAM <input id="camera-number" type="number" min="1" value="1" /></label>
               <label>Verdieping 
-                <select id="floor" style="background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 4px; color: var(--text); font-size: 0.85rem; height: 32px; width: 120px;">
-                  <option value="Begane grond">Begane grond</option>
+                <select id="floor" style="background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 4px; color: var(--text); font-size: 0.85rem; height: 32px; width: 130px;">
+                  <option value="-3 (Kelder)">-3 (Kelder)</option>
+                  <option value="-2 (Kelder)">-2 (Kelder)</option>
+                  <option value="-1 (Kelder)">-1 (Kelder)</option>
+                  <option value="Begane grond" selected>Begane grond</option>
                   <option value="1e verdieping">1e verdieping</option>
                   <option value="2e verdieping">2e verdieping</option>
                   <option value="3e verdieping">3e verdieping</option>
@@ -126,6 +131,8 @@
             <select id="map-floor-select" style="height: 36px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); font-size: 0.8rem; min-width: 120px;">
               <option value="all">Alle verdiepingen</option>
             </select>
+            <button id="btn-custom-map" class="secondary" type="button">🗺️ Custom kaart</button>
+            <button id="btn-toggle-map-source" class="secondary" type="button" style="display: none;">Satelliet</button>
             <button id="btn-refresh-map" class="secondary" type="button">Kaart verversen</button>
           </div>
           <button id="btn-close-cone-overlay" class="secondary cone-overlay-close" type="button">Later</button>
@@ -211,6 +218,7 @@
 
      <section class="drawer-section" style="border-bottom: 1px solid var(--line); padding-bottom: 15px; margin-bottom: 15px;">
        <button id="btn-show-clients" class="wide" style="font-weight: 600;" type="button">👥 Klanten & Tarieven</button>
+       <button id="btn-open-settings-drawer" class="secondary wide" style="margin-top: 8px; font-weight: 600;" type="button">⚙️ Instellingen</button>
      </section>
  
      <section class="drawer-section">
@@ -228,7 +236,10 @@
 
     <section class="drawer-section">
       <div class="panel-title">Bestaande sessies</div>
-      <button id="btn-refresh-sessions" class="secondary wide" type="button">Ververs lijst</button>
+      <div style="display: grid; grid-template-columns: 1fr; gap: 8px; margin-bottom: 8px;">
+        <button id="btn-export-multiple-sessions" class="wide" type="button">📦 Meerdere sessies exporteren</button>
+        <button id="btn-refresh-sessions" class="secondary wide" type="button">Ververs lijst</button>
+      </div>
       <div id="session-list" class="session-list"></div>
     </section>
   </aside>
@@ -299,6 +310,32 @@
     </section>
   </div>
 
+  <div id="edit-session-modal" class="modal-backdrop">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-session-modal-title">
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow">Actieve sessie</p>
+          <h2 id="edit-session-modal-title">Schouwgegevens wijzigen</h2>
+        </div>
+        <button id="btn-close-edit-session-modal" class="secondary" type="button">Sluit</button>
+      </div>
+      <div class="modal-body">
+        <label style="font-size: 0.8rem; font-weight: 600; display: block; margin-bottom: 4px;">Klant</label>
+        <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+          <select id="edit-session-client-id" style="flex: 1; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); font-size: 0.85rem;"></select>
+          <button id="btn-quick-add-client-edit" class="secondary" type="button" title="Nieuwe klant toevoegen" style="min-width: 40px; padding: 0 10px; font-weight: bold; font-size: 1.1rem; line-height: 1;">+</button>
+        </div>
+        <label style="font-size: 0.8rem; font-weight: 600; display: block; margin-bottom: 4px;">Sessienaam</label>
+        <input id="edit-session-name" placeholder="Sessienaam" />
+        <label style="font-size: 0.8rem; font-weight: 600; display: block; margin-bottom: 4px;">Locatie</label>
+        <input id="edit-session-location" placeholder="Locatie" />
+        <label style="font-size: 0.8rem; font-weight: 600; display: block; margin-bottom: 4px;">Schouwer</label>
+        <input id="edit-session-surveyor" placeholder="Schouwer" />
+        <button id="btn-save-edit-session" type="button">Gegevens opslaan</button>
+      </div>
+    </section>
+  </div>
+
   <div id="note-modal" class="modal-backdrop">
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="note-modal-title">
       <div class="modal-head">
@@ -312,6 +349,9 @@
         <p id="note-photo-label" class="muted">Geen foto geselecteerd</p>
         <label style="font-weight: 600; font-size: 0.82rem; margin-top: 4px;">Verdieping</label>
         <select id="note-photo-floor" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); margin-bottom: 8px;">
+          <option value="-3 (Kelder)">-3 (Kelder)</option>
+          <option value="-2 (Kelder)">-2 (Kelder)</option>
+          <option value="-1 (Kelder)">-1 (Kelder)</option>
           <option value="Begane grond">Begane grond</option>
           <option value="1e verdieping">1e verdieping</option>
           <option value="2e verdieping">2e verdieping</option>
@@ -335,11 +375,13 @@
           <option value="20e verdieping">20e verdieping</option>
         </select>
         <div id="note-cable-container" style="margin-bottom: 12px; display: none; flex-direction: column; gap: 8px;">
-          <label style="font-weight: 600; font-size: 0.82rem;">Type kabelmontage</label>
-          <select id="note-cable-type" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text);"></select>
-          <label style="font-weight: 600; font-size: 0.82rem;">Lengte (meters)</label>
-          <input id="note-cable-length" type="number" min="0" value="0" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text);" />
-          <label style="font-weight: 600; font-size: 0.82rem;">Aangesloten op</label>
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <label style="font-weight: 600; font-size: 0.82rem;">Kabelmontage & materialen</label>
+            <span id="note-cable-total" class="muted" style="font-size: 0.8rem; font-weight: 700;">Totaal: 0 m</span>
+          </div>
+          <div id="note-cable-segments-list" class="cable-segments-list"></div>
+          <button id="btn-note-add-cable" class="secondary wide" type="button" style="min-height: 34px; font-size: 0.8rem;">+ Materiaal toevoegen</button>
+          <label style="font-weight: 600; font-size: 0.82rem; margin-top: 4px;">Aangesloten op</label>
           <select id="note-connected-to" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text);"></select>
         </div>
         <textarea id="photo-note" rows="5" placeholder="Typ hier de opmerking"></textarea>
@@ -371,13 +413,17 @@
       </div>
       <div class="modal-body workflow-modal-body">
         <p class="muted">Kies of je doorgaat naar de volgende camera, of eerst nog een foto van deze set opnieuw maakt.</p>
-        <div class="workflow-cable-fields" style="margin: 15px 0; border: 1px solid var(--line); padding: 12px; border-radius: 8px; background: rgba(255,255,255,0.02); display: flex; flex-direction: column; gap: 8px; text-align: left;">
-          <label style="font-weight: 600; font-size: 0.82rem;">Type kabelmontage</label>
-          <select id="wf-cable-type" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text);"></select>
-          <label style="font-weight: 600; font-size: 0.82rem;">Lengte (meters)</label>
-          <input id="wf-cable-length" type="number" min="0" value="0" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text);" />
-          <label style="font-weight: 600; font-size: 0.82rem;">Aangesloten op</label>
+        <div class="workflow-cable-fields" style="margin: 10px 0; border: 1px solid var(--line); padding: 12px; border-radius: 8px; background: rgba(255,255,255,0.02); display: flex; flex-direction: column; gap: 8px; text-align: left;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <label style="font-weight: 600; font-size: 0.82rem;">Kabelmontage & materialen</label>
+            <span id="wf-cable-total" class="muted" style="font-size: 0.8rem; font-weight: 700;">Totaal: 0 m</span>
+          </div>
+          <div id="wf-cable-segments-list" class="cable-segments-list"></div>
+          <button id="btn-wf-add-cable" class="secondary wide" type="button" style="min-height: 34px; font-size: 0.8rem;">+ Materiaal toevoegen</button>
+          <label style="font-weight: 600; font-size: 0.82rem; margin-top: 4px;">Aangesloten op</label>
           <select id="wf-connected-to" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text);"></select>
+          <label style="font-weight: 600; font-size: 0.82rem; margin-top: 4px;">Opmerking bij deze camera</label>
+          <textarea id="wf-camera-note" rows="3" placeholder="Optionele opmerking bij deze camera..."></textarea>
         </div>
         <button id="btn-workflow-continue" type="button">Verder gaan</button>
         <div class="workflow-retake-actions">
@@ -422,7 +468,7 @@
   </div>
 
   <div id="export-modal" class="modal-backdrop">
-    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="export-modal-title" style="max-width: 500px; width: calc(100% - 28px); max-height: calc(100vh - 28px); display: flex; flex-direction: column; overflow: hidden;">
       <div class="modal-head">
         <div>
           <p class="eyebrow">Export</p>
@@ -430,18 +476,31 @@
         </div>
         <button id="btn-close-export-modal" class="secondary" type="button">Sluit</button>
       </div>
-      <div class="modal-body">
-        <div class="export-slider-head">
-          <label for="export-marker-size">Grootte genummerde bolletjes</label>
-          <span id="export-marker-size-value">18px</span>
+      <div class="modal-body" style="overflow-y: auto; flex: 1; padding-right: 4px;">
+        <div class="export-sessions-section">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+            <label style="font-weight: 600; font-size: 0.85rem; margin: 0;">Te exporteren sessies</label>
+            <button id="btn-export-toggle-all" class="secondary" type="button" style="min-height: 30px; padding: 0 10px; font-size: 0.78rem;">Alles selecteren</button>
+          </div>
+          <div id="export-sessions-list" class="export-sessions-list">
+            <p class="muted" style="font-size: 0.8rem; margin: 0;">Sessies laden...</p>
+          </div>
+          <p id="export-sessions-summary" class="muted" style="font-size: 0.78rem; margin: 6px 0 0 0;">0 sessies geselecteerd</p>
         </div>
-        <input id="export-marker-size" type="range" min="10" max="34" step="1" value="18" />
-        <div id="export-marker-preview" class="export-marker-preview" aria-hidden="true">
-          <span>1</span>
-          <span>2</span>
-          <span>12</span>
+
+        <div style="border-top: 1px solid var(--line); padding-top: 10px;">
+          <div class="export-slider-head">
+            <label for="export-marker-size">Grootte genummerde bolletjes</label>
+            <span id="export-marker-size-value">18px</span>
+          </div>
+          <input id="export-marker-size" type="range" min="10" max="34" step="1" value="18" />
+          <div id="export-marker-preview" class="export-marker-preview" aria-hidden="true">
+            <span>1</span>
+            <span>2</span>
+            <span>12</span>
+          </div>
+          <p class="muted">Alleen de bolletjes met cameranummers in kaart_met_cones.png worden aangepast.</p>
         </div>
-        <p class="muted">Alleen de bolletjes met cameranummers in kaart_met_cones.png worden aangepast.</p>
         <button id="btn-start-export" type="button">Exporteer ZIP</button>
       </div>
     </section>
@@ -677,6 +736,166 @@
         </div>
 
         <button id="btn-save-configure" type="button" class="wide" style="margin-top: 10px;">Configuratie opslaan</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="settings-modal" class="modal-backdrop">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title" style="max-width: 500px; width: calc(100% - 28px); max-height: calc(100vh - 28px); display: flex; flex-direction: column; overflow: hidden;">
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow">App voorkeuren</p>
+          <h2 id="settings-modal-title">Instellingen</h2>
+        </div>
+        <button id="btn-close-settings-modal" class="secondary" type="button">Sluit</button>
+      </div>
+      <div class="modal-body" style="overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; padding-right: 4px;">
+        <div style="border-bottom: 1px solid var(--line); padding-bottom: 12px; display: flex; flex-direction: column; gap: 8px;">
+          <h3 style="margin: 0; font-size: 0.92rem;">Offerte automatisch configureren</h3>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+            <div>
+              <label for="set-server-16-min" style="font-size: 0.78rem; font-weight: 600;">16-kanaals vanaf (cams)</label>
+              <input id="set-server-16-min" type="number" min="2" max="32" value="7" style="margin-top: 4px;" />
+            </div>
+            <div>
+              <label for="set-server-32-min" style="font-size: 0.78rem; font-weight: 600;">32-kanaals vanaf (cams)</label>
+              <input id="set-server-32-min" type="number" min="3" max="64" value="15" style="margin-top: 4px;" />
+            </div>
+          </div>
+          <p class="muted" id="set-server-preview" style="margin: 0; font-size: 0.78rem;">1 t/m 6 cams → 8ch · 7 t/m 14 cams → 16ch · vanaf 15 cams → 32ch</p>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px;">
+            <div>
+              <label for="set-default-cabinet" style="font-size: 0.78rem; font-weight: 600;">Standaard kasttype</label>
+              <select id="set-default-cabinet" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); margin-top: 4px;">
+                <option value="middel">Middel 450mm diep</option>
+                <option value="groot">Groot 600mm diep</option>
+                <option value="brievenbus">Brievenbuskast</option>
+                <option value="geen">Geen kast</option>
+              </select>
+            </div>
+            <div>
+              <label for="set-default-new-install" style="font-size: 0.78rem; font-weight: 600;">Nieuwe installatie</label>
+              <select id="set-default-new-install" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); margin-top: 4px;">
+                <option value="ja">Ja (standaard)</option>
+                <option value="nee">Nee</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div style="border-bottom: 1px solid var(--line); padding-bottom: 12px; display: flex; flex-direction: column; gap: 8px;">
+          <h3 style="margin: 0; font-size: 0.92rem;">Schouw &amp; camera standaarden</h3>
+          <div>
+            <label for="set-default-surveyor" style="font-size: 0.78rem; font-weight: 600;">Standaard schouwer</label>
+            <input id="set-default-surveyor" placeholder="Bijv. CHS" style="margin-top: 4px;" />
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+            <div>
+              <label for="set-default-fov" style="font-size: 0.78rem; font-weight: 600;">Standaard beeldhoek (°)</label>
+              <input id="set-default-fov" type="number" min="20" max="140" value="90" style="margin-top: 4px;" />
+            </div>
+            <div>
+              <label for="set-default-range" style="font-size: 0.78rem; font-weight: 600;">Standaard bereik (m)</label>
+              <input id="set-default-range" type="number" min="5" max="80" value="20" style="margin-top: 4px;" />
+            </div>
+          </div>
+          <div>
+            <label for="set-unv-interval" style="font-size: 0.78rem; font-weight: 600;">UNV live verversingsinterval (ms)</label>
+            <input id="set-unv-interval" type="number" min="250" max="5000" step="100" value="500" style="margin-top: 4px;" />
+          </div>
+          <label style="display: flex; align-items: center; gap: 8px; font-size: 0.84rem; text-transform: none; font-weight: 500; color: var(--text); cursor: pointer;">
+            <input id="set-bg-beeld" type="checkbox" checked style="width: 18px; height: 18px; min-height: auto;" />
+            Beeldfoto op achtergrond verwerken (direct door naar locatiefoto)
+          </label>
+          <label style="display: flex; align-items: center; gap: 8px; font-size: 0.84rem; text-transform: none; font-weight: 500; color: var(--text); cursor: pointer;">
+            <input id="set-rotate-unv" type="checkbox" checked style="width: 18px; height: 18px; min-height: auto;" />
+            Beeldfoto automatisch 180° draaien
+          </label>
+        </div>
+
+        <button id="btn-save-settings" type="button" class="wide">Instellingen opslaan</button>
+        <button id="btn-reset-settings" class="secondary wide" type="button">Standaardwaarden herstellen</button>
+      </div>
+    </section>
+  </div>
+
+  <div id="custom-map-modal" class="modal-backdrop">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="custom-map-modal-title" style="max-width: 500px; width: calc(100% - 28px); max-height: calc(100vh - 28px); display: flex; flex-direction: column; overflow: hidden;">
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow">Plattegrond / Tekening</p>
+          <h2 id="custom-map-modal-title">Custom kaart beheren</h2>
+        </div>
+        <button id="btn-close-custom-map-modal" class="secondary" type="button">Sluit</button>
+      </div>
+      <div class="modal-body" style="overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px;">
+        <p class="muted" style="margin: 0; font-size: 0.82rem;">Voeg een eigen plattegrond of tekening toe aan deze sessie vanuit je galerij of door een foto te maken.</p>
+        <div style="display: grid; grid-template-columns: 1fr 120px; gap: 8px;">
+          <div>
+            <label for="custom-map-floor" style="font-size: 0.78rem; font-weight: 600;">Koppelen aan verdieping</label>
+            <select id="custom-map-floor" style="width: 100%; height: 40px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); margin-top: 4px;">
+              <option value="all">Alle verdiepingen</option>
+              <option value="-3 (Kelder)">-3 (Kelder)</option>
+              <option value="-2 (Kelder)">-2 (Kelder)</option>
+              <option value="-1 (Kelder)">-1 (Kelder)</option>
+              <option value="Begane grond">Begane grond</option>
+              <option value="1e verdieping">1e verdieping</option>
+              <option value="2e verdieping">2e verdieping</option>
+              <option value="3e verdieping">3e verdieping</option>
+              <option value="4e verdieping">4e verdieping</option>
+              <option value="5e verdieping">5e verdieping</option>
+              <option value="6e verdieping">6e verdieping</option>
+              <option value="7e verdieping">7e verdieping</option>
+              <option value="8e verdieping">8e verdieping</option>
+              <option value="9e verdieping">9e verdieping</option>
+              <option value="10e verdieping">10e verdieping</option>
+              <option value="11e verdieping">11e verdieping</option>
+              <option value="12e verdieping">12e verdieping</option>
+              <option value="13e verdieping">13e verdieping</option>
+              <option value="14e verdieping">14e verdieping</option>
+              <option value="15e verdieping">15e verdieping</option>
+              <option value="16e verdieping">16e verdieping</option>
+              <option value="17e verdieping">17e verdieping</option>
+              <option value="18e verdieping">18e verdieping</option>
+              <option value="19e verdieping">19e verdieping</option>
+              <option value="20e verdieping">20e verdieping</option>
+            </select>
+          </div>
+          <div>
+            <label for="custom-map-width-m" style="font-size: 0.78rem; font-weight: 600;">Breedte (m)</label>
+            <input id="custom-map-width-m" type="number" min="10" max="500" value="80" style="margin-top: 4px;" />
+          </div>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+          <button id="btn-custom-map-gallery" type="button">🖼️ Kies uit galerij</button>
+          <button id="btn-custom-map-camera" class="secondary" type="button">📷 Foto maken</button>
+        </div>
+        <input id="custom-map-gallery-input" type="file" accept="image/*" style="display: none;" />
+        <input id="custom-map-camera-input" type="file" accept="image/*" capture="environment" style="display: none;" />
+
+        <div style="border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px;">
+          <h3 style="margin: 0; font-size: 0.88rem;">📍 Kaart downloaden op adres</h3>
+          <p class="muted" style="margin: 0; font-size: 0.78rem;">Zoek op straatnaam en plaats om een satelliet- of stratenkaart van die locatie te downloaden.</p>
+          <div style="display: grid; grid-template-columns: 1fr auto; gap: 6px;">
+            <input id="custom-map-address-query" placeholder="Straatnaam + plaats (bijv. Damrak, Amsterdam)" />
+            <button id="btn-search-custom-map-address" type="button" style="min-width: 74px;">Zoek</button>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <label for="custom-map-tile-style" style="font-size: 0.78rem; font-weight: 600; white-space: nowrap;">Kaarttype</label>
+            <select id="custom-map-tile-style" style="flex: 1; height: 36px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 8px; color: var(--text); font-size: 0.82rem;">
+              <option value="satellite">Satellietkaart (luchtfoto)</option>
+              <option value="street">Plattegrond / Stratenkaart (OSM)</option>
+            </select>
+          </div>
+          <div id="custom-map-address-results" style="display: flex; flex-direction: column; gap: 6px;"></div>
+        </div>
+
+        <div style="border-top: 1px solid var(--line); padding-top: 10px;">
+          <h3 style="margin: 0 0 8px 0; font-size: 0.88rem;">Toegevoegde custom kaarten</h3>
+          <div id="custom-maps-list" style="display: flex; flex-direction: column; gap: 8px;">
+            <p class="muted" style="font-size: 0.8rem; margin: 0;">Nog geen custom kaart toegevoegd voor deze sessie.</p>
+          </div>
+        </div>
       </div>
     </section>
   </div>

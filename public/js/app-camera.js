@@ -7,7 +7,17 @@ function restoreCameraSettings() {
 }
 
 function saveCameraSettings() {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(getCameraSettings()));
+  const settings = getCameraSettings();
+  const prevRaw = localStorage.getItem(SETTINGS_KEY);
+  const nextRaw = JSON.stringify(settings);
+  if (prevRaw !== nextRaw) {
+    state.workingSnapshotPath = '';
+    state.digestAuthCache = {};
+    state.lastUnvBlob = null;
+    state.lastUnvBlobAt = 0;
+    state.lastUnvBlobKey = '';
+  }
+  localStorage.setItem(SETTINGS_KEY, nextRaw);
 }
 
 function getCameraSettings() {
@@ -140,13 +150,13 @@ function randomHex(length = 16) {
   return Array.from(bytes).map(byte => byte.toString(16).padStart(2, '0')).join('').slice(0, length);
 }
 
-async function buildDigestAuthHeader({ method, url, user, pass, challenge }) {
+async function buildDigestAuthHeader({ method, url, user, pass, challenge, ncCount = 1 }) {
   const u = new URL(url);
   const uri = u.pathname + u.search;
   const realm = challenge.realm || '';
   const nonce = challenge.nonce || '';
   const qop = challenge.qop ? (challenge.qop.split(',').map(s => s.trim()).includes('auth') ? 'auth' : challenge.qop.split(',')[0].trim()) : null;
-  const nc = '00000001';
+  const nc = String(ncCount).padStart(8, '0');
   const cnonce = randomHex(16);
   const ha1 = await md5Hex(`${user}:${realm}:${pass}`);
   const ha2 = await md5Hex(`${method}:${uri}`);
@@ -355,7 +365,8 @@ function startUnvLive() {
   stopUnvLive(false);
   requestWakeLock();
   refreshUnvFrame(true);
-  state.liveTimer = setInterval(() => refreshUnvFrame(false), UNV_LIVE_INTERVAL_MS);
+  const intervalMs = Math.max(250, Number(getAppSettings().unvLiveIntervalMs || UNV_LIVE_INTERVAL_MS));
+  state.liveTimer = setInterval(() => refreshUnvFrame(false), intervalMs);
 }
 
 function stopUnvLive(clear = true) {
@@ -410,11 +421,17 @@ async function releaseWakeLock() {
 }
 
 async function refreshUnvFrame(showErrors) {
-  if (state.mode !== 'beeld' || state.liveBusy) return;
+  if (state.mode !== 'beeld' || state.liveBusy || state.captureBusy) return;
   state.liveBusy = true;
   saveCameraSettings();
   try {
-    const blob = await fetchUnvSnapshot();
+    const camera = getCameraSettings();
+    const blob = await fetchRawUnvSnapshot();
+    if (blob && blob.size > 0) {
+      state.lastUnvBlob = blob;
+      state.lastUnvBlobAt = Date.now();
+      state.lastUnvBlobKey = `${camera.ip}|${camera.user || ''}`;
+    }
     if (state.mode !== 'beeld') return;
     await drawUnvFrame(blob);
     $('viewer-empty').style.display = 'none';
@@ -427,37 +444,73 @@ async function refreshUnvFrame(showErrors) {
   }
 }
 
+function getFreshUnvLiveBlob(maxAgeMs = 3500) {
+  const camera = getCameraSettings();
+  const key = `${camera.ip}|${camera.user || ''}`;
+  if (
+    state.lastUnvBlob &&
+    state.lastUnvBlob.size > 0 &&
+    state.lastUnvBlobKey === key &&
+    Date.now() - Number(state.lastUnvBlobAt || 0) <= maxAgeMs
+  ) {
+    return state.lastUnvBlob;
+  }
+  return null;
+}
+
 async function drawUnvFrame(blob) {
   if (state.mode !== 'beeld') return;
   const canvas = $('unv-canvas');
   if (!canvas) return;
   canvas.style.display = 'block';
   $('unv-image').style.display = 'none';
-  await drawBlobToCanvas(blob, canvas);
+  const rotateDeg = getAppSettings().rotateUnv180 !== false ? 180 : 0;
+  await drawBlobToCanvas(blob, canvas, rotateDeg);
   state.unvPaintFlip = !state.unvPaintFlip;
   canvas.style.transform = state.unvPaintFlip ? 'translateZ(0) scale(1.0001)' : 'translateZ(0) scale(1)';
   canvas.dataset.frame = String(Date.now());
   void canvas.offsetHeight;
 }
 
-async function fetchUnvSnapshot() {
-  const camera = getCameraSettings();
-  if (!camera.ip) throw new Error('Camera IP ontbreekt');
-  let lastError = 'Geen snapshot endpoint werkte';
-  for (const snapshotPath of await getSnapshotPaths(camera)) {
-    const path = snapshotPath;
-    const url = `http://${camera.ip}${path}`;
-    try {
-      const blob = isNativeMobileApp() && getCapacitorHttp()
-        ? await fetchUnvSnapshotNative(camera, path)
-        : await fetchUnvSnapshotBrowser(camera, url);
-      if (blob.size > 0) return await rotateImageBlob(blob, 180);
-      lastError = `${snapshotPath} gaf 0 bytes terug`;
-    } catch (err) {
-      lastError = `${snapshotPath}: ${err.message || err}`;
+async function fetchRawUnvSnapshot() {
+  if (state.inflightUnvPromise) return state.inflightUnvPromise;
+  const run = (async () => {
+    const camera = getCameraSettings();
+    if (!camera.ip) throw new Error('Camera IP ontbreekt');
+    const paths = await getSnapshotPaths(camera);
+    const orderedPaths = state.workingSnapshotPath
+      ? [state.workingSnapshotPath, ...paths.filter(p => p !== state.workingSnapshotPath)]
+      : paths;
+    let lastError = 'Geen snapshot endpoint werkte';
+    for (const snapshotPath of orderedPaths) {
+      const path = snapshotPath;
+      const url = `http://${camera.ip}${path}`;
+      try {
+        const blob = isNativeMobileApp() && getCapacitorHttp()
+          ? await fetchUnvSnapshotNative(camera, path)
+          : await fetchUnvSnapshotBrowser(camera, url);
+        if (blob.size > 0) {
+          state.workingSnapshotPath = snapshotPath;
+          return blob;
+        }
+        lastError = `${snapshotPath} gaf 0 bytes terug`;
+      } catch (err) {
+        lastError = `${snapshotPath}: ${err.message || err}`;
+      }
     }
+    throw new Error(lastError);
+  })();
+  state.inflightUnvPromise = run;
+  try {
+    return await run;
+  } finally {
+    if (state.inflightUnvPromise === run) state.inflightUnvPromise = null;
   }
-  throw new Error(lastError);
+}
+
+async function fetchUnvSnapshot() {
+  const rawBlob = await fetchRawUnvSnapshot();
+  return getAppSettings().rotateUnv180 !== false ? await rotateImageBlob(rawBlob, 180) : rawBlob;
 }
 
 async function getSnapshotPaths(camera, force = false) {
@@ -541,13 +594,29 @@ function getHeaderValue(headers, name) {
 async function nativeCameraRequest(camera, path) {
   const http = getCapacitorHttp();
   const url = `http://${camera.ip}${path}`;
+  const cacheKey = `${camera.ip}|${camera.user || ''}|${camera.pass || ''}`;
   const baseOptions = {
     url,
     headers: { ...CAMERA_NO_CACHE_HEADERS },
     responseType: 'arraybuffer',
-    connectTimeout: 7000,
-    readTimeout: 7000
+    connectTimeout: 5000,
+    readTimeout: 5000
   };
+
+  // Hergebruik gecachte Digest challenge zodat we maar 1 HTTP-verzoek nodig hebben i.p.v. 2
+  const cachedDigest = state.digestAuthCache?.[cacheKey];
+  if (cachedDigest && (camera.user || camera.pass)) {
+    cachedDigest.nc = (cachedDigest.nc || 0) + 1;
+    const preAuth = await buildDigestAuthHeader({
+      method: 'GET',
+      url,
+      user: camera.user || '',
+      pass: camera.pass || '',
+      challenge: cachedDigest.challenge,
+      ncCount: cachedDigest.nc
+    });
+    baseOptions.headers = { ...CAMERA_NO_CACHE_HEADERS, Authorization: preAuth };
+  }
 
   let response;
   try {
@@ -558,12 +627,16 @@ async function nativeCameraRequest(camera, path) {
 
   const challengeHeader = response.headers?.['www-authenticate'] || response.headers?.['WWW-Authenticate'];
   if (response.status === 401 && challengeHeader && /^Digest/i.test(challengeHeader) && (camera.user || camera.pass)) {
+    const challenge = parseDigestChallenge(challengeHeader);
+    if (!state.digestAuthCache) state.digestAuthCache = {};
+    state.digestAuthCache[cacheKey] = { challenge, nc: 1 };
     const auth = await buildDigestAuthHeader({
       method: 'GET',
       url,
       user: camera.user || '',
       pass: camera.pass || '',
-      challenge: parseDigestChallenge(challengeHeader)
+      challenge,
+      ncCount: 1
     });
     response = await http.get({
       ...baseOptions,

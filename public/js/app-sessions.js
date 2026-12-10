@@ -36,12 +36,14 @@ async function createSessionFromValues(body) {
   state.pendingSpecialQuestionPhotoId = null;
   state.pendingParkingPhotoId = null;
   state.pendingCentralPhotoId = null;
-  $('active-session').textContent = `${state.session.name} - ${state.session.location || 'geen locatie'}`;
+  state.mapUserInteracted = false;
+  state.mapCenteredOnGps = false;
+  updateActiveSessionDisplay();
   $('camera-number').value = 1;
   setMode('beeld');
   updateWorkflowStatus();
   renderGallery();
-  renderMap();
+  renderMap({ forceFitBounds: true });
   updateSwitchButtonVisibility();
   await loadSessions(state.session.id);
   closeDrawer();
@@ -96,18 +98,90 @@ async function openSessionById(id) {
   state.pendingSpecialQuestionPhotoId = null;
   state.pendingParkingPhotoId = null;
   state.pendingCentralPhotoId = null;
-  $('active-session').textContent = `${state.session.name} - ${state.session.location || 'geen locatie'}`;
+  state.mapUserInteracted = false;
+  state.mapCenteredOnGps = false;
+  updateActiveSessionDisplay();
   const next = getNextWorkflowStep();
   $('camera-number').value = next.cameraNumber;
   setMode(next.mode);
   renderGallery();
-  renderMap();
+  renderMap({ forceFitBounds: true });
   updateWorkflowStatus();
   updateSwitchButtonVisibility();
   if (typeof populateSessionClientSelects === 'function') populateSessionClientSelects(state.session.client_id);
   await loadSessions(state.session.id);
   closeDrawer();
   showToast('Sessie geopend');
+}
+
+function updateActiveSessionDisplay() {
+  const el = $('active-session');
+  const editBtn = $('btn-edit-session');
+  if (!state.session) {
+    if (el) el.textContent = 'Geen sessie actief';
+    if (editBtn) editBtn.style.display = 'none';
+    return;
+  }
+  const clients = typeof getClients === 'function' ? getClients() : [];
+  const client = state.session.client_id ? clients.find(c => c.id === state.session.client_id) : null;
+  const parts = [state.session.name || 'Naamloze sessie'];
+  if (state.session.location) parts.push(state.session.location);
+  const details = [];
+  if (client) details.push(`Klant: ${client.name}`);
+  if (state.session.surveyor) details.push(`Schouwer: ${state.session.surveyor}`);
+  if (el) {
+    el.innerHTML = `${escapeHtml(parts.join(' - '))}${details.length ? `<br><span style="font-size: 0.78rem; opacity: 0.85;">${escapeHtml(details.join(' · '))}</span>` : ''}`;
+  }
+  if (editBtn) editBtn.style.display = 'block';
+}
+
+function openEditSessionModal() {
+  if (!state.session) return showToast('Start of open eerst een sessie');
+  if (typeof populateSessionClientSelects === 'function') populateSessionClientSelects(state.session.client_id || '');
+  const editClientEl = $('edit-session-client-id');
+  if (editClientEl) {
+    editClientEl.value = state.session.client_id || '';
+    editClientEl.dataset.prevVal = editClientEl.value;
+  }
+  $('edit-session-name').value = state.session.name || '';
+  $('edit-session-location').value = state.session.location || '';
+  $('edit-session-surveyor').value = state.session.surveyor || '';
+  $('edit-session-modal').classList.add('open');
+  document.body.classList.add('modal-open');
+}
+
+function closeEditSessionModal() {
+  $('edit-session-modal')?.classList.remove('open');
+  document.body.classList.remove('modal-open');
+}
+
+async function saveEditSession() {
+  if (!state.session) return showToast('Geen sessie actief');
+  const name = $('edit-session-name').value.trim();
+  const location = $('edit-session-location').value.trim();
+  const surveyor = $('edit-session-surveyor').value.trim();
+  const clientId = $('edit-session-client-id') ? $('edit-session-client-id').value : (state.session.client_id || '');
+
+  if (!name) return showToast('Vul een sessienaam in');
+
+  try {
+    const res = await localApi.updateSession(state.session.id, {
+      name,
+      location,
+      surveyor,
+      client_id: clientId === '__new__' ? '' : clientId
+    });
+    if (!res.success) throw new Error(res.error || 'Opslaan mislukt');
+    state.session = { ...state.session, ...res.data };
+    updateActiveSessionDisplay();
+    renderGallery();
+    await loadSessions(state.session.id);
+    if (typeof populateSessionClientSelects === 'function') populateSessionClientSelects(state.session.client_id);
+    closeEditSessionModal();
+    showToast('Schouwgegevens opgeslagen');
+  } catch (err) {
+    showToast(err.message || 'Schouwgegevens opslaan mislukt');
+  }
 }
 
 function openDrawer() {
@@ -125,7 +199,8 @@ function openSessionModal() {
   if (typeof populateSessionClientSelects === 'function') populateSessionClientSelects();
   $('modal-session-name').value = $('session-name').value.trim() || `Schouw ${new Date().toLocaleDateString('nl-NL')}`;
   $('modal-session-location').value = $('session-location').value.trim();
-  $('modal-session-surveyor').value = $('session-surveyor').value.trim() || 'CHS';
+  const defaultSurveyor = typeof getAppSettings === 'function' ? (getAppSettings().defaultSurveyor || 'CHS') : 'CHS';
+  $('modal-session-surveyor').value = $('session-surveyor').value.trim() || defaultSurveyor;
   $('session-modal').classList.add('open');
 }
 

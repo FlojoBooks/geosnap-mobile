@@ -42,6 +42,9 @@ function bindUI() {
   });
   $('btn-create-session-modal').addEventListener('click', createSessionFromModal);
   $('btn-close-session-modal').addEventListener('click', closeSessionModal);
+  $('btn-edit-session')?.addEventListener('click', openEditSessionModal);
+  $('btn-close-edit-session-modal')?.addEventListener('click', closeEditSessionModal);
+  $('btn-save-edit-session')?.addEventListener('click', saveEditSession);
   $('btn-save-note').addEventListener('click', savePhotoNote);
   $('btn-close-note-modal').addEventListener('click', closeNoteModal);
   $('btn-close-photo-viewer').addEventListener('click', closePhotoViewer);
@@ -82,12 +85,48 @@ function bindUI() {
   document.querySelectorAll('input[name="cfg-subswitch-needed"]').forEach(input => {
     input.addEventListener('change', updateConfigureModalVisibility);
   });
-  $('btn-export-session').addEventListener('click', openExportModal);
-  $('btn-export-session-bottom').addEventListener('click', openExportModal);
+  $('btn-export-session').addEventListener('click', () => openExportModal());
+  $('btn-export-session-bottom').addEventListener('click', () => openExportModal());
+  $('btn-export-multiple-sessions')?.addEventListener('click', () => {
+    closeDrawer();
+    openExportModal({ selectAll: true });
+  });
+  $('btn-export-toggle-all')?.addEventListener('click', toggleSelectAllExportSessions);
   $('btn-close-export-modal').addEventListener('click', closeExportModal);
   $('btn-start-export').addEventListener('click', exportSessionFromModal);
   $('export-marker-size').addEventListener('input', updateExportMarkerSizeLabel);
-  $('btn-refresh-map').addEventListener('click', renderMap);
+  $('btn-refresh-map').addEventListener('click', () => renderMap({ forceFitBounds: true }));
+  $('btn-custom-map')?.addEventListener('click', openCustomMapModal);
+  $('btn-close-custom-map-modal')?.addEventListener('click', closeCustomMapModal);
+  $('btn-toggle-map-source')?.addEventListener('click', toggleMapSource);
+  $('btn-custom-map-gallery')?.addEventListener('click', () => $('custom-map-gallery-input')?.click());
+  $('btn-custom-map-camera')?.addEventListener('click', () => $('custom-map-camera-input')?.click());
+  $('custom-map-gallery-input')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) handleCustomMapFile(file);
+  });
+  $('custom-map-camera-input')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) handleCustomMapFile(file);
+  });
+  $('btn-search-custom-map-address')?.addEventListener('click', searchCustomMapAddress);
+  $('custom-map-address-query')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      searchCustomMapAddress();
+    }
+  });
+  $('btn-open-settings')?.addEventListener('click', openSettingsModal);
+  $('btn-open-settings-drawer')?.addEventListener('click', openSettingsModal);
+  $('btn-close-settings-modal')?.addEventListener('click', closeSettingsModal);
+  $('btn-save-settings')?.addEventListener('click', saveSettingsFromModal);
+  $('btn-reset-settings')?.addEventListener('click', resetSettingsFromModal);
+  $('set-server-16-min')?.addEventListener('input', updateSettingsServerPreview);
+  $('set-server-32-min')?.addEventListener('input', updateSettingsServerPreview);
+  $('btn-wf-add-cable')?.addEventListener('click', () => addCableSegmentRow('wf-cable-segments-list', 'wf-cable-total'));
+  $('btn-note-add-cable')?.addEventListener('click', () => addCableSegmentRow('note-cable-segments-list', 'note-cable-total'));
   $('map-floor-select')?.addEventListener('change', (e) => {
     const val = e.target.value;
     if (val === 'all') {
@@ -109,6 +148,7 @@ function bindUI() {
       });
     }
     renderFloorLayersBar();
+    if (typeof applyCustomMapOverlay === 'function') applyCustomMapOverlay(val === 'all' ? null : val);
     updateMapBoundsForActiveLayers();
   });
   $('btn-download-map')?.addEventListener('click', downloadVisibleTiles);
@@ -166,6 +206,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   registerServiceWorker();
   bindUI();
   $('app-version').textContent = `v${APP_VERSION}`;
+  const defaultSurveyor = typeof getAppSettings === 'function' ? getAppSettings().defaultSurveyor : '';
+  if (defaultSurveyor && $('session-surveyor')) $('session-surveyor').value = defaultSurveyor;
   restoreCameraSettings();
   syncCameraModalFields();
   await checkServer();

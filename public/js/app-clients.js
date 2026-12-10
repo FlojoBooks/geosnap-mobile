@@ -7,8 +7,10 @@ function initClients() {
   
   $('session-client-id')?.addEventListener('change', (e) => handleClientDropdownChange(e.target));
   $('modal-session-client-id')?.addEventListener('change', (e) => handleClientDropdownChange(e.target));
+  $('edit-session-client-id')?.addEventListener('change', (e) => handleClientDropdownChange(e.target));
   $('btn-quick-add-client-drawer')?.addEventListener('click', () => promptAddNewClient($('session-client-id')));
   $('btn-quick-add-client-modal')?.addEventListener('click', () => promptAddNewClient($('modal-session-client-id')));
+  $('btn-quick-add-client-edit')?.addEventListener('click', () => promptAddNewClient($('edit-session-client-id')));
 
   // Populate selectors at startup
   populateSessionClientSelects();
@@ -213,6 +215,7 @@ function saveClientInfo(clientId) {
   if (state.session && state.session.client_id === clientId) {
     const quoteInput = $('quote-client-name');
     if (quoteInput) quoteInput.value = newName;
+    if (typeof updateActiveSessionDisplay === 'function') updateActiveSessionDisplay();
   }
 
   showToast('Klantgegevens opgeslagen');
@@ -281,10 +284,12 @@ function handleClientDropdownChange(selectEl) {
     promptAddNewClient(selectEl);
   } else {
     selectEl.dataset.prevVal = selectEl.value;
-    const other = selectEl.id === 'session-client-id' ? $('modal-session-client-id') : $('session-client-id');
-    if (other) {
-      other.value = selectEl.value;
-      other.dataset.prevVal = selectEl.value;
+    if (selectEl.id === 'session-client-id' || selectEl.id === 'modal-session-client-id') {
+      const other = selectEl.id === 'session-client-id' ? $('modal-session-client-id') : $('session-client-id');
+      if (other) {
+        other.value = selectEl.value;
+        other.dataset.prevVal = selectEl.value;
+      }
     }
   }
 }
@@ -292,13 +297,14 @@ function handleClientDropdownChange(selectEl) {
 function populateSessionClientSelects(selectedId) {
   const sessionSelect = $('session-client-id');
   const modalSelect = $('modal-session-client-id');
+  const editSelect = $('edit-session-client-id');
   const clients = getClients();
 
   let optionsHtml = '<option value="">-- Geen klant (Standaard tarieven) --</option>';
   optionsHtml += clients.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
   optionsHtml += '<option value="__new__">➕ Nieuwe klant toevoegen...</option>';
 
-  [sessionSelect, modalSelect].forEach(selectEl => {
+  [sessionSelect, modalSelect, editSelect].forEach(selectEl => {
     if (!selectEl) return;
     const currentVal = selectedId !== undefined ? selectedId : (selectEl.value || (state.session && state.session.client_id) || '');
     selectEl.innerHTML = optionsHtml;

@@ -1,22 +1,563 @@
 // Leaflet map, camera cone editing, and geographic helpers.
+function createGpsCenterControl(onClick) {
+  let buttonEl = null;
+  const GpsControl = L.Control.extend({
+    options: { position: 'topleft' },
+    onAdd() {
+      const container = L.DomUtil.create('div', 'leaflet-bar leaflet-control leaflet-control-gps-center');
+      const btn = L.DomUtil.create('button', 'leaflet-gps-center-btn', container);
+      btn.type = 'button';
+      btn.title = 'Centreer op huidige GPS-locatie';
+      btn.setAttribute('aria-label', 'Centreer op huidige GPS-locatie');
+      btn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4"></circle>
+        <circle cx="12" cy="12" r="7.5" stroke-opacity="0.35"></circle>
+        <line x1="12" y1="2" x2="12" y2="5"></line>
+        <line x1="12" y1="19" x2="12" y2="22"></line>
+        <line x1="2" y1="12" x2="5" y2="12"></line>
+        <line x1="19" y1="12" x2="22" y2="12"></line>
+      </svg>`;
+      L.DomEvent.disableClickPropagation(container);
+      L.DomEvent.disableScrollPropagation(container);
+      L.DomEvent.on(btn, 'click', (e) => {
+        L.DomEvent.preventDefault(e);
+        onClick();
+      });
+      buttonEl = btn;
+      return container;
+    }
+  });
+  return {
+    control: new GpsControl(),
+    getButton: () => buttonEl
+  };
+}
+
+function centerMapManuallyOnGps() {
+  initMap();
+  if (!state.map) return;
+  if (state.gps.latitude == null || state.gps.longitude == null) {
+    showToast('Wachten op GPS-signaal...');
+    if (typeof startGps === 'function') startGps();
+    return;
+  }
+  const targetZoom = Math.max(state.map.getZoom() || 18, 19);
+  state.map.setView([state.gps.latitude, state.gps.longitude], targetZoom, { animate: true });
+  state.mapCenteredOnGps = true;
+  state.mapUserInteracted = false;
+  state.gpsCenterBtnEl?.classList.add('centered');
+  $('map-status').textContent = `Kaart gecentreerd op GPS (+/-${Math.round(state.gps.accuracy || 0)}m).`;
+}
+
+function centerStartupMapManuallyOnGps() {
+  if (!state.startupMap) return;
+  if (state.gps.latitude == null || state.gps.longitude == null) {
+    showToast('Wachten op GPS-signaal...');
+    if (typeof startGps === 'function') startGps();
+    return;
+  }
+  const targetZoom = Math.max(state.startupMap.getZoom() || 17, 17);
+  state.startupMap.setView([state.gps.latitude, state.gps.longitude], targetZoom, { animate: true });
+  state.startupMapCenteredOnGps = true;
+  state.startupMapUserInteracted = false;
+  state.startupGpsCenterBtnEl?.classList.add('centered');
+}
+
 function initMap() {
   if (state.map || !window.L) return;
   const center = state.gps.latitude != null ? [state.gps.latitude, state.gps.longitude] : [52.08, 4.7];
   state.map = L.map('camera-map', { center, zoom: 18 });
-  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+  state.tileLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
     maxZoom: 20,
     attribution: 'Tiles Esri'
   }).addTo(state.map);
+
+  const gpsCtrl = createGpsCenterControl(centerMapManuallyOnGps);
+  gpsCtrl.control.addTo(state.map);
+  state.gpsCenterBtnEl = gpsCtrl.getButton();
+
+  state.map.on('dragstart', () => {
+    state.mapUserInteracted = true;
+    state.gpsCenterBtnEl?.classList.remove('centered');
+  });
   
   const downloadBtn = document.getElementById('btn-download-map');
   if (downloadBtn) downloadBtn.style.display = 'inline-block';
+}
+
+function getCustomMapOrigin(session = state.session) {
+  if (session?.custom_map_origin && session.custom_map_origin.lat != null && session.custom_map_origin.lng != null) {
+    return session.custom_map_origin;
+  }
+  const firstCam = state.photos.find(p => p.latitude != null && p.longitude != null);
+  if (firstCam) return { lat: Number(firstCam.latitude), lng: Number(firstCam.longitude) };
+  if (state.gps.latitude != null && state.gps.longitude != null) {
+    return { lat: Number(state.gps.latitude), lng: Number(state.gps.longitude) };
+  }
+  const c = state.map?.getCenter?.();
+  if (c) return { lat: c.lat, lng: c.lng };
+  return { lat: 52.08, lng: 4.7 };
+}
+
+function getCustomMapBounds(customMap, origin = getCustomMapOrigin()) {
+  const widthMeters = Math.max(10, Number(customMap?.widthMeters || 80));
+  const aspect = (customMap?.imgHeight && customMap?.imgWidth)
+    ? (customMap.imgHeight / customMap.imgWidth)
+    : 0.75;
+  const heightMeters = widthMeters * aspect;
+  const latDelta = (heightMeters / 2) / 111320;
+  const cosLat = Math.max(0.1, Math.cos((origin.lat * Math.PI) / 180));
+  const lngDelta = (widthMeters / 2) / (111320 * cosLat);
+  return [
+    [origin.lat - latDelta, origin.lng - lngDelta],
+    [origin.lat + latDelta, origin.lng + lngDelta]
+  ];
+}
+
+function getActiveCustomMap(floorHint = null, session = state.session) {
+  const maps = session?.custom_maps;
+  if (!Array.isArray(maps) || !maps.length) return null;
+  if (floorHint && floorHint !== 'all') {
+    const exact = maps.find(m => m.floor === floorHint);
+    if (exact) return exact;
+  }
+  if (!floorHint && state.activeFloorLayers && state.activeFloorLayers.size === 1) {
+    const onlyFloor = Array.from(state.activeFloorLayers)[0];
+    const exact = maps.find(m => m.floor === onlyFloor);
+    if (exact) return exact;
+  }
+  return maps.find(m => m.floor === 'all') || maps[0] || null;
+}
+
+function isLatLngInsideBounds(lat, lng, bounds) {
+  if (lat == null || lng == null || !bounds) return false;
+  return lat >= bounds[0][0] && lat <= bounds[1][0] && lng >= bounds[0][1] && lng <= bounds[1][1];
+}
+
+function applyCustomMapOverlay(floorHint = null) {
+  if (!state.map) return null;
+  const mapEl = $('camera-map');
+  const toggleBtn = $('btn-toggle-map-source');
+  const activeCustom = getActiveCustomMap(floorHint);
+
+  if (state.customMapOverlay) {
+    state.map.removeLayer(state.customMapOverlay);
+    state.customMapOverlay = null;
+  }
+  if (state.customMapObjectUrl) {
+    URL.revokeObjectURL(state.customMapObjectUrl);
+    state.customMapObjectUrl = null;
+  }
+
+  if (activeCustom && activeCustom.blob && state.useCustomMap) {
+    if (state.tileLayer && state.map.hasLayer(state.tileLayer)) {
+      state.map.removeLayer(state.tileLayer);
+    }
+    const origin = getCustomMapOrigin();
+    const bounds = getCustomMapBounds(activeCustom, origin);
+    const url = URL.createObjectURL(activeCustom.blob);
+    state.customMapObjectUrl = url;
+    state.customMapOverlay = L.imageOverlay(url, bounds, { interactive: false, opacity: 1 }).addTo(state.map);
+    state.customMapOverlay.bringToBack();
+    mapEl?.classList.add('custom-map-active');
+    if (toggleBtn) {
+      toggleBtn.style.display = 'inline-flex';
+      toggleBtn.textContent = '🛰️ Satelliet';
+    }
+    return { customMap: activeCustom, bounds, origin };
+  }
+
+  if (state.tileLayer && !state.map.hasLayer(state.tileLayer)) {
+    state.tileLayer.addTo(state.map);
+  }
+  mapEl?.classList.remove('custom-map-active');
+  if (toggleBtn) {
+    if (activeCustom) {
+      toggleBtn.style.display = 'inline-flex';
+      toggleBtn.textContent = '🗺️ Custom kaart';
+    } else {
+      toggleBtn.style.display = 'none';
+    }
+  }
+  return null;
+}
+
+function toggleMapSource() {
+  state.useCustomMap = !state.useCustomMap;
+  renderMap({ forceFitBounds: true });
+  showToast(state.useCustomMap ? 'Custom kaart actief' : 'Satellietkaart actief');
+}
+
+function openCustomMapModal() {
+  if (!state.session) {
+    openSessionModal();
+    return showToast('Start of open eerst een sessie');
+  }
+  const floorSelect = $('custom-map-floor');
+  if (floorSelect) {
+    const activeFloor = (state.activeFloorLayers && state.activeFloorLayers.size === 1)
+      ? Array.from(state.activeFloorLayers)[0]
+      : 'all';
+    floorSelect.value = activeFloor;
+    if (!floorSelect.value) floorSelect.value = 'all';
+  }
+  const addrInput = $('custom-map-address-query');
+  if (addrInput && !addrInput.value.trim() && state.session.location) {
+    addrInput.value = state.session.location;
+  }
+  const resultsEl = $('custom-map-address-results');
+  if (resultsEl) resultsEl.innerHTML = '';
+  renderCustomMapsList();
+  $('custom-map-modal').classList.add('open');
+  document.body.classList.add('modal-open');
+}
+
+function closeCustomMapModal() {
+  $('custom-map-modal')?.classList.remove('open');
+  document.body.classList.remove('modal-open');
+}
+
+function renderCustomMapsList() {
+  const listEl = $('custom-maps-list');
+  if (!listEl) return;
+  const maps = state.session?.custom_maps || [];
+  if (!maps.length) {
+    listEl.innerHTML = '<p class="muted" style="font-size: 0.8rem; margin: 0;">Nog geen custom kaart toegevoegd voor deze sessie.</p>';
+    return;
+  }
+  listEl.innerHTML = '';
+  maps.forEach(item => {
+    const row = document.createElement('div');
+    row.className = 'custom-map-item';
+    const thumbUrl = item.blob ? URL.createObjectURL(item.blob) : '';
+    const floorLabel = item.floor === 'all' ? 'Alle verdiepingen' : item.floor;
+    row.innerHTML = `
+      <img src="${thumbUrl}" alt="${escapeHtml(item.name || 'Custom kaart')}" />
+      <div style="min-width: 0;">
+        <strong style="font-size: 0.84rem; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(floorLabel)}</strong>
+        <span class="muted" style="font-size: 0.76rem;">Breedte: ${Number(item.widthMeters || 80)}m · ${item.imgWidth || '?'}×${item.imgHeight || '?'}px</span>
+      </div>
+      <button class="secondary danger" type="button" style="min-height: 32px; padding: 0 10px; font-size: 0.78rem;">Verwijder</button>
+    `;
+    row.querySelector('img')?.addEventListener('load', () => {
+      if (thumbUrl) URL.revokeObjectURL(thumbUrl);
+    });
+    row.querySelector('button')?.addEventListener('click', () => deleteCustomMap(item.id));
+    listEl.appendChild(row);
+  });
+}
+
+async function handleCustomMapFile(file) {
+  if (!file || !state.session) return;
+  try {
+    showToast('Custom kaart verwerken...');
+    const processedBlob = typeof limitImageBlob === 'function'
+      ? await limitImageBlob(file, 2400, 0.90)
+      : file;
+    const bitmap = await createImageBitmap(processedBlob);
+    const imgWidth = bitmap.width;
+    const imgHeight = bitmap.height;
+    bitmap.close?.();
+
+    const floor = $('custom-map-floor')?.value || 'all';
+    const widthMeters = Math.max(10, Math.min(500, Number($('custom-map-width-m')?.value || 80)));
+    const origin = getCustomMapOrigin();
+    const existing = Array.isArray(state.session.custom_maps) ? state.session.custom_maps.filter(m => m.floor !== floor) : [];
+    const newItem = {
+      id: uuid(),
+      floor,
+      widthMeters,
+      imgWidth,
+      imgHeight,
+      name: file.name || `custom-kaart-${floor}.jpg`,
+      blob: processedBlob,
+      created_at: new Date().toISOString()
+    };
+    const updatedMaps = [...existing, newItem];
+    const res = await localApi.updateSession(state.session.id, {
+      custom_maps: updatedMaps,
+      custom_map_origin: origin
+    });
+    if (!res.success) throw new Error(res.error || 'Custom kaart opslaan mislukt');
+    state.session.custom_maps = updatedMaps;
+    state.session.custom_map_origin = origin;
+    state.useCustomMap = true;
+    state.mapUserInteracted = false;
+
+    renderCustomMapsList();
+    renderMap({ forceFitBounds: true });
+    closeCustomMapModal();
+    showToast('Custom kaart toegevoegd en geactiveerd');
+  } catch (err) {
+    showToast(err.message || 'Custom kaart laden mislukt');
+  }
+}
+
+async function deleteCustomMap(mapId) {
+  if (!state.session) return;
+  const updatedMaps = (state.session.custom_maps || []).filter(m => m.id !== mapId);
+  const res = await localApi.updateSession(state.session.id, { custom_maps: updatedMaps });
+  if (!res.success) return showToast(res.error || 'Verwijderen mislukt');
+  state.session.custom_maps = updatedMaps;
+  renderCustomMapsList();
+  renderMap({ forceFitBounds: true });
+  showToast('Custom kaart verwijderd');
+}
+
+async function fetchJsonWithFallback(url) {
+  try {
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    const http = typeof getCapacitorHttp === 'function' ? getCapacitorHttp() : null;
+    if (typeof isNativeMobileApp === 'function' && isNativeMobileApp() && http) {
+      const nativeRes = await http.get({
+        url,
+        headers: { Accept: 'application/json', 'User-Agent': 'AlphatronGeoSnapMobile/1.0' }
+      });
+      if (nativeRes.status >= 200 && nativeRes.status < 300) {
+        return typeof nativeRes.data === 'string' ? JSON.parse(nativeRes.data) : nativeRes.data;
+      }
+    }
+    throw err;
+  }
+}
+
+async function searchCustomMapAddress() {
+  const input = $('custom-map-address-query');
+  const resultsEl = $('custom-map-address-results');
+  const btn = $('btn-search-custom-map-address');
+  const query = input ? input.value.trim() : '';
+  if (!query) return showToast('Vul een straatnaam en plaats in');
+  if (!navigator.onLine) return showToast('Internetverbinding is nodig om adressen te zoeken');
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '...';
+  }
+  if (resultsEl) {
+    resultsEl.innerHTML = '<p class="muted" style="font-size: 0.8rem; margin: 0;">Adres zoeken...</p>';
+  }
+
+  try {
+    let matches = [];
+
+    // 1. Probeer PDOK Locatieserver (snel en zeer nauwkeurig voor Nederlandse adressen)
+    try {
+      const pdokUrl = `https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?q=${encodeURIComponent(query)}&rows=5&fq=${encodeURIComponent('type:(adres OR weg OR woonplaats OR perceel)')}`;
+      const pdok = await fetchJsonWithFallback(pdokUrl);
+      const docs = pdok?.response?.docs || [];
+      matches = docs
+        .map(doc => {
+          const m = /POINT\(\s*([-\d.]+)\s+([-\d.]+)\s*\)/i.exec(doc.centroide_ll || '');
+          if (!m) return null;
+          return {
+            label: doc.weergavenaam || query,
+            type: doc.type || 'adres',
+            lng: Number(m[1]),
+            lat: Number(m[2])
+          };
+        })
+        .filter(Boolean);
+    } catch {}
+
+    // 2. Fallback naar OpenStreetMap Nominatim (o.a. buitenland of als PDOK niets vond)
+    if (!matches.length) {
+      const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(query)}`;
+      const nom = await fetchJsonWithFallback(nomUrl);
+      if (Array.isArray(nom)) {
+        matches = nom.map(item => ({
+          label: item.display_name || query,
+          type: item.type || 'locatie',
+          lat: Number(item.lat),
+          lng: Number(item.lon)
+        })).filter(m => !Number.isNaN(m.lat) && !Number.isNaN(m.lng));
+      }
+    }
+
+    if (!resultsEl) return;
+    if (!matches.length) {
+      resultsEl.innerHTML = '<p class="muted" style="font-size: 0.8rem; margin: 0;">Geen locaties gevonden. Probeer straatnaam + plaatsnaam.</p>';
+      return;
+    }
+
+    resultsEl.innerHTML = '';
+    matches.forEach(item => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface);';
+      row.innerHTML = `
+        <div style="min-width: 0; flex: 1;">
+          <strong style="font-size: 0.82rem; display: block; line-height: 1.25;">${escapeHtml(item.label)}</strong>
+          <span class="muted" style="font-size: 0.74rem;">${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}</span>
+        </div>
+        <button type="button" style="min-height: 34px; padding: 0 10px; font-size: 0.78rem; white-space: nowrap;">📥 Download</button>
+      `;
+      const dlBtn = row.querySelector('button');
+      dlBtn.addEventListener('click', () => downloadCustomMapForLocation(item, dlBtn));
+      resultsEl.appendChild(row);
+    });
+  } catch (err) {
+    if (resultsEl) {
+      resultsEl.innerHTML = `<p class="muted" style="font-size: 0.8rem; margin: 0;">Zoeken mislukt: ${escapeHtml(err.message || err)}</p>`;
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Zoek';
+    }
+  }
+}
+
+async function fetchCustomTileBlob(style, z, x, y) {
+  if (style === 'satellite' && typeof getTileBlob === 'function') {
+    return await getTileBlob(z, x, y);
+  }
+  const url = style === 'street'
+    ? `https://tile.openstreetmap.org/${z}/${x}/${y}.png`
+    : `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+  try {
+    const res = await fetch(url, { cache: 'force-cache' });
+    if (res.ok) return await res.blob();
+  } catch {}
+  const http = typeof getCapacitorHttp === 'function' ? getCapacitorHttp() : null;
+  if (typeof isNativeMobileApp === 'function' && isNativeMobileApp() && http) {
+    const nativeRes = await http.get({
+      url,
+      responseType: 'arraybuffer',
+      headers: { 'User-Agent': 'AlphatronGeoSnapMobile/1.0' }
+    });
+    if (nativeRes.status >= 200 && nativeRes.status < 300 && typeof capacitorResponseToBlob === 'function') {
+      return capacitorResponseToBlob(nativeRes);
+    }
+  }
+  return null;
+}
+
+async function downloadCustomMapForLocation(location, triggerBtn) {
+  if (!state.session) return showToast('Start of open eerst een sessie');
+  if (!navigator.onLine) return showToast('Internetverbinding is nodig om de kaart te downloaden');
+
+  const floor = $('custom-map-floor')?.value || 'all';
+  const widthMeters = Math.max(10, Math.min(500, Number($('custom-map-width-m')?.value || 80)));
+  const tileStyle = $('custom-map-tile-style')?.value || 'satellite';
+  const origin = { lat: Number(location.lat), lng: Number(location.lng) };
+  const aspect = 0.75; // 4:3 kaartuitsnede
+  const zoom = widthMeters <= 180 ? 19 : widthMeters <= 360 ? 18 : 17;
+
+  const tempMeta = { widthMeters, imgWidth: 1600, imgHeight: Math.round(1600 * aspect) };
+  const bounds = getCustomMapBounds(tempMeta, origin);
+  const swPx = lonLatToWorldPixel(bounds[0][1], bounds[0][0], zoom);
+  const nePx = lonLatToWorldPixel(bounds[1][1], bounds[1][0], zoom);
+
+  const rawW = Math.max(1, nePx.x - swPx.x);
+  const rawH = Math.max(1, swPx.y - nePx.y);
+  const startX = Math.floor(swPx.x / TILE_SIZE);
+  const endX = Math.floor(nePx.x / TILE_SIZE);
+  const startY = Math.floor(nePx.y / TILE_SIZE);
+  const endY = Math.floor(swPx.y / TILE_SIZE);
+
+  const tiles = [];
+  for (let x = startX; x <= endX; x++) {
+    for (let y = startY; y <= endY; y++) {
+      tiles.push({ x, y });
+    }
+  }
+
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = `⏳ 0/${tiles.length}`;
+  }
+
+  try {
+    const outW = Math.min(1600, Math.max(800, Math.round(rawW)));
+    const outH = Math.round(outW * (rawH / rawW));
+    const scaleX = outW / rawW;
+    const scaleY = outH / rawH;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#e5e7eb';
+    ctx.fillRect(0, 0, outW, outH);
+
+    let done = 0;
+    let loadedCount = 0;
+    const batchSize = 4;
+    for (let i = 0; i < tiles.length; i += batchSize) {
+      const batch = tiles.slice(i, i + batchSize);
+      await Promise.all(batch.map(async ({ x, y }) => {
+        try {
+          const blob = await fetchCustomTileBlob(tileStyle, zoom, x, y);
+          if (!blob) return;
+          const drawX = (x * TILE_SIZE - swPx.x) * scaleX;
+          const drawY = (y * TILE_SIZE - nePx.y) * scaleY;
+          const drawW = TILE_SIZE * scaleX + 0.5;
+          const drawH = TILE_SIZE * scaleY + 0.5;
+          await drawBlobImage(ctx, blob, drawX, drawY, drawW, drawH);
+          loadedCount += 1;
+        } catch {}
+      }));
+      done += batch.length;
+      if (triggerBtn) triggerBtn.textContent = `⏳ ${done}/${tiles.length}`;
+    }
+
+    if (loadedCount === 0) {
+      throw new Error('Geen kaarttegels kunnen downloaden voor deze locatie');
+    }
+
+    const imageBlob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    if (!imageBlob) throw new Error('Kaartafbeelding kon niet worden aangemaakt');
+
+    const existing = Array.isArray(state.session.custom_maps)
+      ? state.session.custom_maps.filter(m => m.floor !== floor)
+      : [];
+    const newItem = {
+      id: uuid(),
+      floor,
+      widthMeters,
+      imgWidth: outW,
+      imgHeight: outH,
+      name: location.label || `Locatie ${origin.lat.toFixed(4)}, ${origin.lng.toFixed(4)}`,
+      blob: imageBlob,
+      created_at: new Date().toISOString()
+    };
+    const updatedMaps = [...existing, newItem];
+    const res = await localApi.updateSession(state.session.id, {
+      custom_maps: updatedMaps,
+      custom_map_origin: origin
+    });
+    if (!res.success) throw new Error(res.error || 'Custom kaart opslaan mislukt');
+
+    state.session.custom_maps = updatedMaps;
+    state.session.custom_map_origin = origin;
+    state.useCustomMap = true;
+    state.mapUserInteracted = false;
+
+    renderCustomMapsList();
+    renderMap({ forceFitBounds: true });
+    closeCustomMapModal();
+    showToast(`Kaart gedownload voor ${location.label}`);
+  } catch (err) {
+    showToast(err.message || 'Downloaden van kaart mislukt');
+  } finally {
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = '📥 Download';
+    }
+  }
 }
 
 function centerMapOnGps(lat, lng, accuracy) {
   if (!window.L) return;
 
   if (state.startupMap) {
-    state.startupMap.setView([lat, lng], 17);
+    if (!state.startupMapCenteredOnGps && !state.startupMapUserInteracted) {
+      state.startupMap.setView([lat, lng], 17);
+      state.startupMapCenteredOnGps = true;
+      state.startupGpsCenterBtnEl?.classList.add('centered');
+    }
     if (state.startupGpsMarker) {
       state.startupGpsMarker.setLatLng([lat, lng]);
       state.startupGpsMarker.setRadius(Math.max(10, Number(accuracy || 0)));
@@ -52,17 +593,20 @@ function centerMapOnGps(lat, lng, accuracy) {
     fillOpacity: .12
   }).addTo(state.map);
   state.gpsItems.push(circle, dot);
-  if (!hasCameraPhotos) {
+
+  // Centreer alleen automatisch de eerste keer (voorkomt rubberbanding bij schuiven)
+  if (!hasCameraPhotos && !state.mapCenteredOnGps && !state.mapUserInteracted) {
     state.map.setView(point, 19);
     state.mapCenteredOnGps = true;
+    state.gpsCenterBtnEl?.classList.add('centered');
     $('map-status').textContent = `Kaart gecentreerd op GPS (+/-${Math.round(accuracy || 0)}m).`;
-  } else if (!state.mapCenteredOnGps) {
+  } else if (!state.mapCenteredOnGps && hasCameraPhotos) {
     state.mapCenteredOnGps = true;
   }
-  setTimeout(() => state.map.invalidateSize(), 80);
 }
 
-function renderMap() {
+function renderMap(options = {}) {
+  const { fitBounds = true, forceFitBounds = false } = (options && typeof options === 'object' && !options.target) ? options : {};
   if (!window.L) {
     $('map-status').textContent = 'Kaartbibliotheek niet geladen. Internet is nodig voor de kaartweergave.';
     updateConePrompt();
@@ -80,7 +624,7 @@ function renderMap() {
 
   const uniqueFloors = Array.from(
     new Set(allMapPhotos.map(p => p.floor || 'Begane grond'))
-  ).sort();
+  ).sort(compareFloors);
 
   if (!state.activeFloorLayers || !state.activeFloorLayers.size) {
     state.activeFloorLayers = new Set(uniqueFloors.length ? uniqueFloors : ['Begane grond']);
@@ -126,8 +670,18 @@ function renderMap() {
   const centralPhotos = allMapPhotos.filter(p => p.special_kind === 'central');
   const switchPhotos = allMapPhotos.filter(p => p.special_kind && p.special_kind.startsWith('switch_'));
 
+  const activeFloorHint = (state.activeFloorLayers && state.activeFloorLayers.size === 1)
+    ? Array.from(state.activeFloorLayers)[0]
+    : null;
+  const customOverlayInfo = applyCustomMapOverlay(activeFloorHint);
+
   if (!allMapPhotos.length) {
-    if (state.gps.latitude != null) {
+    if (customOverlayInfo) {
+      if (forceFitBounds || !state.mapUserInteracted) {
+        state.map.fitBounds(customOverlayInfo.bounds, { padding: [20, 20], maxZoom: 20 });
+      }
+      $('map-status').textContent = 'Custom kaart actief. Maak foto\'s om camera cones op de plattegrond te plaatsen.';
+    } else if (state.gps.latitude != null) {
       centerMapOnGps(state.gps.latitude, state.gps.longitude, state.gps.accuracy);
     } else {
       $('map-status').textContent = 'GPS zoeken voor kaartlocatie.';
@@ -192,7 +746,12 @@ function renderMap() {
   // Render quick interactive floor chips bar
   renderFloorLayersBar(uniqueFloors, allMapPhotos);
 
-  if (bounds.length) state.map.fitBounds(bounds, { padding: [30, 30], maxZoom: 19 });
+  if (customOverlayInfo && (forceFitBounds || (!bounds.length && !state.mapUserInteracted))) {
+    const fitTarget = bounds.length ? [...bounds, customOverlayInfo.bounds[0], customOverlayInfo.bounds[1]] : customOverlayInfo.bounds;
+    state.map.fitBounds(fitTarget, { padding: [24, 24], maxZoom: 20 });
+  } else if (bounds.length && (forceFitBounds || (fitBounds && !state.mapUserInteracted))) {
+    state.map.fitBounds(bounds, { padding: [30, 30], maxZoom: 19 });
+  }
   setTimeout(() => state.map.invalidateSize(), 80);
   updateConePrompt();
 }
@@ -205,7 +764,7 @@ function renderFloorLayersBar(floors, allPhotos) {
     (photo.type === 'beeld' || photo.special_kind === 'parking' || photo.special_kind === 'central' || (photo.special_kind && photo.special_kind.startsWith('switch_')))
   );
 
-  const uniqueFloors = floors || Array.from(new Set(photos.map(p => p.floor || 'Begane grond'))).sort();
+  const uniqueFloors = floors || Array.from(new Set(photos.map(p => p.floor || 'Begane grond'))).sort(compareFloors);
   if (!uniqueFloors.length) {
     bar.innerHTML = '';
     return;
@@ -255,6 +814,7 @@ function toggleFloorLayer(floorName) {
 
   renderFloorLayersBar();
   syncFloorSelectFromActiveLayers();
+  applyCustomMapOverlay();
   updateMapBoundsForActiveLayers();
 }
 
@@ -282,6 +842,7 @@ function toggleAllFloorLayers() {
 
   renderFloorLayersBar();
   syncFloorSelectFromActiveLayers();
+  applyCustomMapOverlay();
   updateMapBoundsForActiveLayers();
 }
 
@@ -444,7 +1005,7 @@ function selectMapPhoto(photoId, redraw = false) {
   $('fov-slider').value = Number(photo.fov || 90);
   $('range-slider').value = Number(photo.range || 20);
   updateConeLabels();
-  if (redraw) renderMap();
+  if (redraw) renderMap({ fitBounds: false });
   updateConePrompt();
 }
 
@@ -455,7 +1016,7 @@ function updateSelectedConeFromControls() {
   photo.fov = Number($('fov-slider').value);
   photo.range = Number($('range-slider').value);
   updateConeLabels();
-  renderMap();
+  renderMap({ fitBounds: false });
   state.selectedPhotoId = photo.id;
   selectMapPhoto(photo.id);
 }
@@ -659,8 +1220,19 @@ function initStartupPreviewMap() {
   L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
     maxZoom: 20
   }).addTo(state.startupMap);
+
+  const startupGpsCtrl = createGpsCenterControl(centerStartupMapManuallyOnGps);
+  startupGpsCtrl.control.addTo(state.startupMap);
+  state.startupGpsCenterBtnEl = startupGpsCtrl.getButton();
+
+  state.startupMap.on('dragstart', () => {
+    state.startupMapUserInteracted = true;
+    state.startupGpsCenterBtnEl?.classList.remove('centered');
+  });
   
   if (state.gps.latitude != null) {
+    state.startupMapCenteredOnGps = true;
+    state.startupGpsCenterBtnEl?.classList.add('centered');
     state.startupGpsMarker = L.circle(center, {
       radius: Math.max(10, Number(state.gps.accuracy || 20)),
       color: '#10b981',

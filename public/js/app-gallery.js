@@ -135,11 +135,10 @@ function openNoteModal(photoId) {
   const container = $('note-cable-container');
   if (photo.type === 'beeld' || photo.type === 'locatie') {
     container.style.display = 'flex';
-    if (typeof populateCableSelects === 'function') populateCableSelects();
     if (typeof populateConnectedToSelect === 'function') populateConnectedToSelect($('note-connected-to'));
-    const types = getCableTypes();
-    $('note-cable-type').value = photo.cable_type || types[0] || '';
-    $('note-cable-length').value = photo.cable_length || 0;
+    if (typeof renderCableSegmentsEditor === 'function') {
+      renderCableSegmentsEditor('note-cable-segments-list', 'note-cable-total', getPhotoCableSegments(photo));
+    }
     $('note-connected-to').value = photo.connected_to || 'recorder';
   } else {
     container.style.display = 'none';
@@ -162,26 +161,38 @@ async function savePhotoNote() {
     const newFloor = floorSelect ? floorSelect.value : (photo.floor || 'Begane grond');
     patch.floor = newFloor;
 
+    let cablePatch = null;
     if (photo.type === 'beeld' || photo.type === 'locatie') {
-      patch.cable_type = $('note-cable-type').value;
-      patch.cable_length = Number($('note-cable-length').value || 0);
-      patch.connected_to = $('note-connected-to').value;
+      const rawSegments = typeof readCableSegmentsFromEditor === 'function'
+        ? readCableSegmentsFromEditor('note-cable-segments-list')
+        : [];
+      const summary = summarizeCableSegments(rawSegments);
+      cablePatch = {
+        cable_type: summary.cable_type,
+        cable_length: summary.cable_length,
+        cable_segments: summary.cable_segments,
+        connected_to: $('note-connected-to').value
+      };
+      Object.assign(patch, cablePatch);
     }
     await updatePhoto(photo.id, patch);
 
-    // If this is a camera photo, sync the floor with companion photos of the same camera
+    // Sync floor & cable segments with companion photos of the same camera
     if (photo.camera_number && (photo.type === 'beeld' || photo.type === 'locatie')) {
       const companions = state.photos.filter(p => Number(p.camera_number) === Number(photo.camera_number) && p.id !== photo.id);
       for (const comp of companions) {
-        if (comp.floor !== newFloor) {
-          await updatePhoto(comp.id, { floor: newFloor });
+        const compPatch = {};
+        if (comp.floor !== newFloor) compPatch.floor = newFloor;
+        if (cablePatch) Object.assign(compPatch, cablePatch);
+        if (Object.keys(compPatch).length) {
+          await updatePhoto(comp.id, compPatch);
         }
       }
     }
 
     closeNoteModal();
     renderGallery();
-    renderMap();
+    renderMap({ fitBounds: false });
     showToast('Verdieping en gegevens opgeslagen');
   } catch (err) {
     showToast(err.message);

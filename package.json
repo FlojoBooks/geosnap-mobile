@@ -1,13 +1,15 @@
 {
   "name": "alphatron-geosnap-mobile",
-  "version": "0.2.21",
+  "version": "0.2.26",
   "description": "Alphatron GeoSnap Mobile Application",
   "main": "public/index.html",
   "scripts": {
     "start": "node start-dev.js",
     "web": "npx --yes http-server public -o -p 8080",
     "dev": "npx cap copy && npx cap sync",
-    "sync": "npx cap sync"
+    "sync": "npx cap sync",
+    "apk": "node scripts/build-apk.js",
+    "apk:rebuild": "node scripts/build-apk.js --no-bump"
   },
   "dependencies": {
     "@capacitor/android": "^6.0.0",

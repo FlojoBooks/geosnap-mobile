@@ -1,11 +1,101 @@
 // ZIP export, CSV/notes generation, map PNG rendering, and tile cache IO.
-function openExportModal() {
-  if (!state.session) return showToast('Open of start eerst een sessie');
+async function openExportModal(options = {}) {
+  const selectAllByDefault = Boolean(options && options.selectAll);
   const slider = $('export-marker-size');
   if (slider) slider.value = Number(state.exportMarkerSize || 18);
   updateExportMarkerSizeLabel();
+
+  const listEl = $('export-sessions-list');
+  if (listEl) listEl.innerHTML = '<p class="muted" style="font-size: 0.8rem; margin: 0;">Sessies laden...</p>';
+
   $('export-modal').classList.add('open');
   document.body.classList.add('modal-open');
+
+  try {
+    const [sessionsRes, allPhotos] = await Promise.all([
+      localApi.listSessions(),
+      localGetAll('photos').catch(() => [])
+    ]);
+    const sessions = sessionsRes.success ? (sessionsRes.data || []) : [];
+    const photoCounts = new Map();
+    (allPhotos || []).forEach(photo => {
+      photoCounts.set(photo.session_id, (photoCounts.get(photo.session_id) || 0) + 1);
+    });
+
+    if (!sessions.length) {
+      if (listEl) listEl.innerHTML = '<p class="muted" style="font-size: 0.8rem; margin: 0;">Geen sessies gevonden om te exporteren.</p>';
+      updateExportSelectionSummary();
+      return;
+    }
+
+    if (listEl) {
+      listEl.innerHTML = '';
+      sessions.forEach(session => {
+        const count = photoCounts.get(session.id) || 0;
+        const date = new Date(session.updated_at || session.created_at).toLocaleDateString('nl-NL');
+        const isChecked = selectAllByDefault
+          ? count > 0
+          : Boolean(state.session && state.session.id === session.id);
+
+        const row = document.createElement('label');
+        row.className = 'export-session-row';
+        row.innerHTML = `
+          <input type="checkbox" class="export-session-checkbox" value="${escapeHtml(session.id)}" ${isChecked ? 'checked' : ''} />
+          <div class="export-session-meta">
+            <strong>${escapeHtml(session.name || 'Naamloze sessie')}</strong>
+            <span>${escapeHtml(session.location || 'zonder locatie')} · ${date} · ${count} foto's</span>
+          </div>
+        `;
+        row.querySelector('input').addEventListener('change', updateExportSelectionSummary);
+        listEl.appendChild(row);
+      });
+    }
+    updateExportSelectionSummary();
+  } catch (err) {
+    if (listEl) listEl.innerHTML = `<p class="muted" style="font-size: 0.8rem; margin: 0;">Sessies laden mislukt: ${escapeHtml(err.message || err)}</p>`;
+  }
+}
+
+function getSelectedExportSessionIds() {
+  return Array.from(document.querySelectorAll('.export-session-checkbox:checked'))
+    .map(cb => cb.value)
+    .filter(Boolean);
+}
+
+function updateExportSelectionSummary() {
+  const checkboxes = Array.from(document.querySelectorAll('.export-session-checkbox'));
+  const selectedCount = checkboxes.filter(cb => cb.checked).length;
+  const summaryEl = $('export-sessions-summary');
+  const toggleBtn = $('btn-export-toggle-all');
+  const startBtn = $('btn-start-export');
+
+  if (summaryEl) {
+    summaryEl.textContent = selectedCount === 1
+      ? '1 sessie geselecteerd (standaard ZIP)'
+      : selectedCount > 1
+        ? `${selectedCount} sessies geselecteerd (1 verzamel-ZIP met aparte map per sessie)`
+        : 'Selecteer minstens 1 sessie om te exporteren';
+  }
+  if (toggleBtn) {
+    const allSelected = checkboxes.length > 0 && selectedCount === checkboxes.length;
+    toggleBtn.textContent = allSelected ? 'Niets selecteren' : 'Alles selecteren';
+  }
+  if (startBtn) {
+    startBtn.disabled = selectedCount === 0;
+    startBtn.textContent = selectedCount > 1
+      ? `Exporteer ${selectedCount} sessies (ZIP)`
+      : 'Exporteer ZIP';
+  }
+}
+
+function toggleSelectAllExportSessions() {
+  const checkboxes = Array.from(document.querySelectorAll('.export-session-checkbox'));
+  if (!checkboxes.length) return;
+  const allSelected = checkboxes.every(cb => cb.checked);
+  checkboxes.forEach(cb => {
+    cb.checked = !allSelected;
+  });
+  updateExportSelectionSummary();
 }
 
 function closeExportModal() {
@@ -27,105 +117,207 @@ function updateExportMarkerSizeLabel() {
 }
 
 function exportSessionFromModal() {
+  const selectedIds = getSelectedExportSessionIds();
+  if (!selectedIds.length) {
+    return showToast('Selecteer minstens één sessie om te exporteren');
+  }
   updateExportMarkerSizeLabel();
   closeExportModal();
-  exportSession({ markerSize: state.exportMarkerSize });
+  exportSessions(selectedIds, { markerSize: state.exportMarkerSize });
 }
 
 async function exportSession(options = {}) {
   if (!state.session) return showToast('Open of start eerst een sessie');
+  return await exportSessions([state.session.id], options);
+}
+
+async function addSessionToZip(zipRoot, session, options = {}) {
+  const photos = withReferenceNumbers(session.photos || []);
+  if (!photos.length) return { exported: false, reason: 'Geen foto\'s', photoCount: 0 };
+
+  const cameraPhotos = photos.filter(photo => photo.type === 'beeld' && photo.latitude != null && photo.longitude != null);
+  const parkingPhotos = photos.filter(photo => photo.special_kind === 'parking' && photo.latitude != null && photo.longitude != null);
+  const centralPhotos = photos.filter(photo => photo.special_kind === 'central' && photo.latitude != null && photo.longitude != null);
+  const switchPhotos = photos.filter(photo => photo.special_kind && photo.special_kind.startsWith('switch_') && photo.latitude != null && photo.longitude != null);
+  const center = getMapExportCenter([...cameraPhotos, ...parkingPhotos, ...centralPhotos, ...switchPhotos]);
+  const centerPx = lonLatToWorldPixel(center.lng, center.lat, TILE_ZOOM);
+  const origin = { x: centerPx.x - 1397 / 2, y: centerPx.y - 1000 / 2 };
+
+  const cleanSession = stripSessionForExport(session);
+  const cleanPhotos = photos.map(p => stripPhotoForExport(p, origin));
+  const markerSize = Number(options.markerSize || state.exportMarkerSize || 18);
+
+  const maps = await buildExportMapPngs(session, cleanPhotos, { markerSize });
+
+  zipRoot.file('kaart/kaart_met_cones.png', maps.withCones, { base64: true });
+  zipRoot.file('kaart/kaart_zonder_cones.png', maps.sessionOnly, { base64: true });
+
+  const floorPhotosManifest = {};
+  for (const [floor, floorMap] of Object.entries(maps.floors)) {
+    const metConesPath = `kaart/kaart_${floor}_met_cones.png`;
+    const zonderConesPath = `kaart/kaart_${floor}_zonder_cones.png`;
+    zipRoot.file(metConesPath, floorMap.withCones, { base64: true });
+    zipRoot.file(zonderConesPath, floorMap.sessionOnly, { base64: true });
+    floorPhotosManifest[floor] = {
+      with_cones: metConesPath,
+      without_cones: zonderConesPath
+    };
+  }
+
+  zipRoot.file('manifest.json', JSON.stringify({
+    export_version: 1,
+    export_date: new Date().toISOString(),
+    app: 'Alphatron GeoSnap Mobile',
+    session: cleanSession,
+    photos: cleanPhotos,
+    map_photos: {
+      with_cones: 'kaart/kaart_met_cones.png',
+      without_cones: 'kaart/kaart_zonder_cones.png',
+      floors: floorPhotosManifest
+    }
+  }, null, 2));
+
+  zipRoot.file('photos.csv', buildPhotosCsv(cleanPhotos));
+  zipRoot.file('opmerkingen.txt', buildNotesText(session, cleanPhotos));
+  zipRoot.file('kaart/camera_cones.geojson', JSON.stringify(buildCameraGeoJson(cleanPhotos), null, 2));
+
+  for (const photo of photos) {
+    if (!photo.blob) continue;
+    const name = photoExportName(photo);
+    zipRoot.file(`fotos/${name}`, await photo.blob.arrayBuffer());
+  }
+
+  if (Array.isArray(session.custom_maps)) {
+    for (const cm of session.custom_maps) {
+      if (!cm.blob) continue;
+      const floorSlug = sanitizeFileName(cm.floor === 'all' ? 'algemeen' : cm.floor);
+      zipRoot.file(`kaart/custom_kaart_${floorSlug}.jpg`, await cm.blob.arrayBuffer());
+    }
+  }
+
+  const uniqueCameras = [];
+  const seenCams = new Set();
+  for (const p of cameraPhotos) {
+    if (p.camera_number && !seenCams.has(p.camera_number)) {
+      seenCams.add(p.camera_number);
+      uniqueCameras.push(p);
+    }
+  }
+
+  for (const camPhoto of uniqueCameras) {
+    try {
+      const cropPngBase64 = await renderCameraLocationMapPng(session, photos, camPhoto, {
+        width: 300,
+        height: 300,
+        zoom: TILE_ZOOM,
+        markerSize
+      });
+      zipRoot.file(`locatie_kaarten/camera_${camPhoto.camera_number}.png`, cropPngBase64, { base64: true });
+    } catch (err) {
+      console.error('Fout bij genereren locatiekaart voor camera ' + camPhoto.camera_number, err);
+    }
+  }
+
+  return {
+    exported: true,
+    session: cleanSession,
+    photoCount: photos.length
+  };
+}
+
+async function exportSessions(sessionIds, options = {}) {
+  const ids = Array.isArray(sessionIds) ? sessionIds.filter(Boolean) : [];
+  if (!ids.length) return showToast('Selecteer minstens één sessie om te exporteren');
   if (!window.JSZip) return showToast('ZIP module niet geladen');
+
   try {
-    showToast('ZIP export maken...');
-    const result = await localApi.getSession(state.session.id);
-    if (!result.success) throw new Error(result.error || 'Sessie niet gevonden');
-    const session = result.data;
-    const photos = withReferenceNumbers(session.photos || []);
-    if (!photos.length) return showToast('Geen foto\'s om te exporteren');
-
     const zip = new JSZip();
-    const cameraPhotos = photos.filter(photo => photo.type === 'beeld' && photo.latitude != null && photo.longitude != null);
-    const parkingPhotos = photos.filter(photo => photo.special_kind === 'parking' && photo.latitude != null && photo.longitude != null);
-    const centralPhotos = photos.filter(photo => photo.special_kind === 'central' && photo.latitude != null && photo.longitude != null);
-    const switchPhotos = photos.filter(photo => photo.special_kind && photo.special_kind.startsWith('switch_') && photo.latitude != null && photo.longitude != null);
-    const center = getMapExportCenter([...cameraPhotos, ...parkingPhotos, ...centralPhotos, ...switchPhotos]);
-    const centerPx = lonLatToWorldPixel(center.lng, center.lat, TILE_ZOOM);
-    const origin = { x: centerPx.x - 1397 / 2, y: centerPx.y - 1000 / 2 };
+    const isBatch = ids.length > 1;
+    const exportedEntries = [];
+    const skippedEntries = [];
+    const usedFolders = new Set();
 
-    const cleanSession = stripSessionForExport(session);
-    const cleanPhotos = photos.map(p => stripPhotoForExport(p, origin));
-    const fileBase = sanitizeFileName(session.name || 'geosnap-export');
-    const fileName = `${fileBase}-${formatExportStamp(new Date())}.zip`;
-
-    const maps = await buildExportMapPngs(session, cleanPhotos, {
-      markerSize: Number(options.markerSize || state.exportMarkerSize || 18)
-    });
-
-    zip.file('kaart/kaart_met_cones.png', maps.withCones, { base64: true });
-    zip.file('kaart/kaart_zonder_cones.png', maps.sessionOnly, { base64: true });
-
-    const floorPhotosManifest = {};
-    for (const [floor, floorMap] of Object.entries(maps.floors)) {
-      const metConesPath = `kaart/kaart_${floor}_met_cones.png`;
-      const zonderConesPath = `kaart/kaart_${floor}_zonder_cones.png`;
-      zip.file(metConesPath, floorMap.withCones, { base64: true });
-      zip.file(zonderConesPath, floorMap.sessionOnly, { base64: true });
-      floorPhotosManifest[floor] = {
-        with_cones: metConesPath,
-        without_cones: zonderConesPath
-      };
-    }
-
-    zip.file('manifest.json', JSON.stringify({
-      export_version: 1,
-      export_date: new Date().toISOString(),
-      app: 'Alphatron GeoSnap Mobile',
-      session: cleanSession,
-      photos: cleanPhotos,
-      map_photos: {
-        with_cones: 'kaart/kaart_met_cones.png',
-        without_cones: 'kaart/kaart_zonder_cones.png',
-        floors: floorPhotosManifest
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      const result = await localApi.getSession(id);
+      if (!result.success || !result.data) {
+        skippedEntries.push({ id, reason: 'Sessie niet gevonden' });
+        continue;
       }
-    }, null, 2));
-
-    zip.file('photos.csv', buildPhotosCsv(cleanPhotos));
-    zip.file('opmerkingen.txt', buildNotesText(session, cleanPhotos));
-    zip.file('kaart/camera_cones.geojson', JSON.stringify(buildCameraGeoJson(cleanPhotos), null, 2));
-
-    for (const photo of photos) {
-      if (!photo.blob) continue;
-      const name = photoExportName(photo);
-      zip.file(`fotos/${name}`, await photo.blob.arrayBuffer());
-    }
-
-    // Genereer de locatiekaart-afbeeldingen voor elke camera
-    showToast('Locatiekaarten genereren...');
-    const uniqueCameras = [];
-    const seenCams = new Set();
-    for (const p of cameraPhotos) {
-      if (p.camera_number && !seenCams.has(p.camera_number)) {
-        seenCams.add(p.camera_number);
-        uniqueCameras.push(p);
-      }
-    }
-
-    for (const camPhoto of uniqueCameras) {
+      const session = result.data;
       try {
-        const cropPngBase64 = await renderCameraLocationMapPng(session, photos, camPhoto, {
-          width: 300,
-          height: 300,
-          zoom: TILE_ZOOM,
-          markerSize: Number(options.markerSize || state.exportMarkerSize || 18)
+        showToast(
+          isBatch
+            ? `Sessie ${i + 1}/${ids.length} verwerken: ${session.name || 'Sessie'}...`
+            : 'ZIP export maken...'
+        );
+
+        let targetZip = zip;
+        let folderName = '';
+        if (isBatch) {
+          const baseSlug = sanitizeFileName(session.name || `sessie-${i + 1}`);
+          const prefix = String(i + 1).padStart(2, '0');
+          folderName = `${prefix}_${baseSlug}`;
+          let suffix = 2;
+          while (usedFolders.has(folderName)) {
+            folderName = `${prefix}_${baseSlug}_${suffix++}`;
+          }
+          usedFolders.add(folderName);
+          targetZip = zip.folder(folderName);
+        }
+
+        const outcome = await addSessionToZip(targetZip, session, options);
+        if (outcome.exported) {
+          exportedEntries.push({
+            id: session.id,
+            name: session.name || '',
+            location: session.location || '',
+            folder: folderName || '.',
+            photo_count: outcome.photoCount
+          });
+        } else {
+          if (isBatch && folderName) zip.remove(folderName);
+          skippedEntries.push({
+            id: session.id,
+            name: session.name || '',
+            reason: outcome.reason || 'Geen foto\'s'
+          });
+        }
+      } finally {
+        // Geheugen vrijgeven van tijdelijke object-URL's die door getSession() zijn aangemaakt
+        (session.photos || []).forEach(photo => {
+          if (photo.filename) URL.revokeObjectURL(photo.filename);
         });
-        zip.file(`locatie_kaarten/camera_${camPhoto.camera_number}.png`, cropPngBase64, { base64: true });
-      } catch (err) {
-        console.error('Fout bij genereren locatiekaart voor camera ' + camPhoto.camera_number, err);
       }
     }
 
+    if (!exportedEntries.length) {
+      return showToast('Geen foto\'s gevonden in de geselecteerde sessie(s)');
+    }
+
+    let fileName;
+    if (isBatch) {
+      zip.file('batch_manifest.json', JSON.stringify({
+        export_version: 1,
+        export_date: new Date().toISOString(),
+        app: 'Alphatron GeoSnap Mobile',
+        session_count: exportedEntries.length,
+        sessions: exportedEntries,
+        skipped: skippedEntries
+      }, null, 2));
+      fileName = `geosnap-export-${exportedEntries.length}-sessies-${formatExportStamp(new Date())}.zip`;
+    } else {
+      const fileBase = sanitizeFileName(exportedEntries[0].name || 'geosnap-export');
+      fileName = `${fileBase}-${formatExportStamp(new Date())}.zip`;
+    }
+
+    showToast(isBatch ? `ZIP genereren (${exportedEntries.length} sessies)...` : 'ZIP genereren...');
     const base64 = await zip.generateAsync({ type: 'base64', compression: 'DEFLATE' });
     await saveZipFile(fileName, base64);
+
+    if (skippedEntries.length > 0) {
+      showToast(`${exportedEntries.length} sessie(s) geëxporteerd (${skippedEntries.length} lege sessie(s) overgeslagen)`);
+    }
   } catch (err) {
     showToast(err.message || 'ZIP export mislukt');
   }
@@ -156,7 +348,10 @@ function withReferenceNumbers(photos) {
 }
 
 function stripSessionForExport(session) {
-  const { photos, ...clean } = session;
+  const { photos, custom_maps, ...clean } = session;
+  if (Array.isArray(custom_maps) && custom_maps.length) {
+    clean.custom_maps = custom_maps.map(({ blob, ...meta }) => meta);
+  }
   if (clean.client_id && typeof getClients === 'function') {
     const clients = getClients();
     const client = clients.find(c => c.id === clean.client_id);
@@ -277,6 +472,8 @@ function buildPhotosCsv(photos) {
     'App_Rotation',
     'App_FOV',
     'App_Length',
+    'cable_type',
+    'cable_length',
     'connected_to'
   ];
   const rows = photos.map(photo => headers.map(key => csvCell(photo[key])).join(','));
@@ -358,7 +555,7 @@ async function buildExportMapPngs(session, photos, options = {}) {
     new Set(
       photos.filter(p => p.floor).map(p => p.floor)
     )
-  ).sort();
+  ).sort(typeof compareFloors === 'function' ? compareFloors : undefined);
   if (floors.length === 0) floors.push('BG');
   
   const withCones = await renderMapPng(session, photos, { cones: true, markerSize: options.markerSize });
@@ -419,7 +616,31 @@ async function renderMapPng(session, photos, options = {}) {
 
   ctx.fillStyle = '#111827';
   ctx.fillRect(0, 0, width, height);
-  await drawSatelliteTiles(ctx, origin, width, height, TILE_ZOOM);
+
+  const exportCustomMap = typeof getActiveCustomMap === 'function'
+    ? getActiveCustomMap(floorFilter || 'all', session)
+    : null;
+  if (exportCustomMap && exportCustomMap.blob && typeof getCustomMapBounds === 'function') {
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, width, height);
+    try {
+      const bitmap = await createImageBitmap(exportCustomMap.blob);
+      const mapOrigin = getCustomMapOrigin(session);
+      const mapBounds = getCustomMapBounds(exportCustomMap, mapOrigin);
+      const swPx = lonLatToWorldPixel(mapBounds[0][1], mapBounds[0][0], TILE_ZOOM);
+      const nePx = lonLatToWorldPixel(mapBounds[1][1], mapBounds[1][0], TILE_ZOOM);
+      const drawX = swPx.x - origin.x;
+      const drawY = nePx.y - origin.y;
+      const drawW = nePx.x - swPx.x;
+      const drawH = swPx.y - nePx.y;
+      ctx.drawImage(bitmap, drawX, drawY, drawW, drawH);
+      bitmap.close?.();
+    } catch {
+      await drawSatelliteTiles(ctx, origin, width, height, TILE_ZOOM);
+    }
+  } else {
+    await drawSatelliteTiles(ctx, origin, width, height, TILE_ZOOM);
+  }
   if (options.cones) {
     drawExportCones(ctx, cameraPhotos, origin, options);
     drawExportParking(ctx, parkingPhotos, origin);
@@ -747,7 +968,31 @@ async function renderCameraLocationMapPng(session, photos, targetPhoto, options 
 
   ctx.fillStyle = '#111827';
   ctx.fillRect(0, 0, width, height);
-  await drawSatelliteTiles(ctx, origin, width, height, TILE_ZOOM);
+
+  const exportCustomMap = typeof getActiveCustomMap === 'function'
+    ? getActiveCustomMap(floorFilter || 'all', session)
+    : null;
+  if (exportCustomMap && exportCustomMap.blob && typeof getCustomMapBounds === 'function') {
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, width, height);
+    try {
+      const bitmap = await createImageBitmap(exportCustomMap.blob);
+      const mapOrigin = getCustomMapOrigin(session);
+      const mapBounds = getCustomMapBounds(exportCustomMap, mapOrigin);
+      const swPx = lonLatToWorldPixel(mapBounds[0][1], mapBounds[0][0], TILE_ZOOM);
+      const nePx = lonLatToWorldPixel(mapBounds[1][1], mapBounds[1][0], TILE_ZOOM);
+      const drawX = swPx.x - origin.x;
+      const drawY = nePx.y - origin.y;
+      const drawW = nePx.x - swPx.x;
+      const drawH = swPx.y - nePx.y;
+      ctx.drawImage(bitmap, drawX, drawY, drawW, drawH);
+      bitmap.close?.();
+    } catch {
+      await drawSatelliteTiles(ctx, origin, width, height, TILE_ZOOM);
+    }
+  } else {
+    await drawSatelliteTiles(ctx, origin, width, height, TILE_ZOOM);
+  }
   
   drawExportCones(ctx, cameraPhotos, origin, options);
   drawExportParking(ctx, parkingPhotos, origin);
