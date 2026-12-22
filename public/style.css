@@ -1563,4 +1563,94 @@ pre {
   white-space: nowrap;
 }
 
+/* Export status badges & session row wrapper */
+.session-item-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+  overflow: hidden;
+}
+.session-item-wrap.status-exported {
+  border-left: 4px solid #16a34a;
+}
+.session-item-wrap.status-changed {
+  border-left: 4px solid #d97706;
+}
+.session-item-wrap.active {
+  border-color: var(--accent);
+  background: rgba(195, 32, 50, .06);
+}
+.session-item-wrap .session-item {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 10px 10px;
+}
+.session-item-wrap .session-item.active {
+  border: none;
+  background: transparent;
+}
+.session-item-head,
+.export-session-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.session-export-toggle {
+  flex: 0 0 38px;
+  min-height: auto !important;
+  padding: 0;
+  border: none;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.session-export-toggle.is-exported {
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.08);
+}
+.export-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem !important;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.export-badge.exported {
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d !important;
+}
+.export-badge.changed {
+  background: rgba(217, 119, 6, 0.16);
+  color: #b45309 !important;
+}
+.export-badge.pending {
+  background: rgba(100, 116, 139, 0.12);
+  color: #475569 !important;
+}
+.export-session-row.status-exported {
+  border-left: 4px solid #16a34a;
+}
+.export-session-row.status-changed {
+  border-left: 4px solid #d97706;
+}
+
+
 

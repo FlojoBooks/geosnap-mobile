@@ -247,7 +247,10 @@
       <div class="panel-title">Bestaande sessies</div>
       <div style="display: grid; grid-template-columns: 1fr; gap: 8px; margin-bottom: 8px;">
         <button id="btn-export-multiple-sessions" class="wide" type="button">📦 Meerdere sessies exporteren</button>
-        <button id="btn-refresh-sessions" class="secondary wide" type="button">Ververs lijst</button>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+          <button id="btn-refresh-sessions" class="secondary" type="button" style="font-size: 0.8rem; padding: 0 8px;">Ververs lijst</button>
+          <button id="btn-scan-old-exports" class="secondary" type="button" style="font-size: 0.8rem; padding: 0 8px;" title="Zoek bestaande ZIP-exports in Documenten en markeer die sessies automatisch">🔍 Scan exports</button>
+        </div>
       </div>
       <div class="session-filters">
         <input id="session-filter-search" type="search" placeholder="🔍 Zoek op naam, locatie, schouwer..." />
@@ -268,6 +271,12 @@
           <input id="session-filter-date-from" type="date" aria-label="Datum vanaf" />
           <input id="session-filter-date-to" type="date" aria-label="Datum tot" />
         </div>
+        <select id="session-filter-export" aria-label="Filter op exportstatus" style="width: 100%;">
+          <option value="all">Alle exportstatussen</option>
+          <option value="unexported">Nog niet geëxporteerd / gewijzigd</option>
+          <option value="exported">Al geëxporteerd</option>
+          <option value="changed">Gewijzigd na export</option>
+        </select>
         <div class="session-filter-footer">
           <select id="session-filter-sort" aria-label="Sorteren">
             <option value="newest">Nieuwste eerst</option>
@@ -517,14 +526,24 @@
       </div>
       <div class="modal-body" style="overflow-y: auto; flex: 1; padding-right: 4px;">
         <div class="export-sessions-section">
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap;">
             <label style="font-weight: 600; font-size: 0.85rem; margin: 0;">Te exporteren sessies</label>
-            <button id="btn-export-toggle-all" class="secondary" type="button" style="min-height: 30px; padding: 0 10px; font-size: 0.78rem;">Alles selecteren</button>
+            <div style="display: flex; gap: 6px;">
+              <button id="btn-export-select-unexported" class="secondary" type="button" style="min-height: 30px; padding: 0 8px; font-size: 0.76rem;">Alleen nieuwe</button>
+              <button id="btn-export-toggle-all" class="secondary" type="button" style="min-height: 30px; padding: 0 8px; font-size: 0.76rem;">Alles selecteren</button>
+            </div>
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px;">
             <input id="export-filter-search" type="search" placeholder="🔍 Filter sessies..." style="height: 34px; min-height: 34px; font-size: 0.8rem;" />
             <select id="export-filter-client" style="height: 34px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; color: var(--text); font-size: 0.8rem;">
               <option value="all">Alle klanten</option>
+            </select>
+          </div>
+          <div style="margin-bottom: 6px;">
+            <select id="export-filter-status" style="width: 100%; height: 34px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; color: var(--text); font-size: 0.8rem;">
+              <option value="all">Alle exportstatussen</option>
+              <option value="unexported">Alleen nog niet geëxporteerd / gewijzigd</option>
+              <option value="exported">Alleen al geëxporteerd</option>
             </select>
           </div>
           <div id="export-sessions-list" class="export-sessions-list">

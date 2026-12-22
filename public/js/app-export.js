@@ -1,4 +1,126 @@
 // ZIP export, CSV/notes generation, map PNG rendering, and tile cache IO.
+
+function getSessionExportStatus(session) {
+  if (!session || !session.exported_at) return 'none';
+  const exportedTs = new Date(session.exported_at).getTime();
+  if (Number.isNaN(exportedTs)) return 'none';
+  const updatedTs = new Date(session.updated_at || session.created_at || 0).getTime();
+  if (!Number.isNaN(updatedTs) && updatedTs - exportedTs > 5000) {
+    return 'changed';
+  }
+  return 'exported';
+}
+
+function formatShortExportDate(isoStr) {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}-${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function renderSessionExportBadgeHtml(session) {
+  const status = getSessionExportStatus(session);
+  const when = formatShortExportDate(session?.exported_at);
+  if (status === 'exported') {
+    const label = when ? `✓ Geëxporteerd (${when})` : '✓ Geëxporteerd';
+    return `<span class="export-badge exported">${escapeHtml(label)}</span>`;
+  }
+  if (status === 'changed') {
+    const label = when ? `⚠ Gewijzigd na export (${when})` : '⚠ Gewijzigd na export';
+    return `<span class="export-badge changed">${escapeHtml(label)}</span>`;
+  }
+  return '<span class="export-badge pending">Niet geëxporteerd</span>';
+}
+
+async function scanAndSyncRetroactiveExports(options = {}) {
+  const silent = Boolean(options.silent);
+  const nativeZip = typeof getNativeZipPlugin === 'function' ? getNativeZipPlugin() : (window.Capacitor?.Plugins?.NativeZip || null);
+  if (!isNativeMobileApp() || !nativeZip || typeof nativeZip.scanExportedSessions !== 'function') {
+    if (!silent) showToast('Automatisch scannen van eerdere ZIP-exports werkt op de Android-tablet (je kunt sessies wel handmatig afvinken)');
+    return { scanned: 0, matched: 0 };
+  }
+
+  try {
+    if (!silent) showToast('Eerdere exports in Documenten scannen...');
+    const scanRes = await nativeZip.scanExportedSessions();
+    const matches = Array.isArray(scanRes?.matches) ? scanRes.matches : [];
+    const scannedCount = Number(scanRes?.scannedZipCount || 0);
+
+    if (!matches.length) {
+      if (!silent) showToast(`Geen eerdere GeoSnap-ZIP's gevonden (${scannedCount} ZIP's gescand)`);
+      return { scanned: scannedCount, matched: 0 };
+    }
+
+    const sessionsRes = await localApi.listSessions();
+    const sessions = sessionsRes.success ? (sessionsRes.data || []) : [];
+    const byId = new Map();
+    const bySlug = new Map();
+    sessions.forEach(s => {
+      byId.set(s.id, s);
+      const slug = sanitizeFileName(s.name || '').toLowerCase();
+      if (slug) {
+        if (!bySlug.has(slug)) bySlug.set(slug, []);
+        bySlug.get(slug).push(s);
+      }
+    });
+
+    // Verzamel per sessie de meest recente gevonden export
+    const bestMatchBySessionId = new Map();
+    for (const m of matches) {
+      let targetSession = m.sessionId ? byId.get(m.sessionId) : null;
+      if (!targetSession && m.sessionName) {
+        const slug = sanitizeFileName(m.sessionName).toLowerCase();
+        const candidates = bySlug.get(slug) || [];
+        if (candidates.length === 1) targetSession = candidates[0];
+      }
+      if (!targetSession) continue;
+
+      const incomingTs = new Date(m.exportedAt || 0).getTime() || Date.now();
+      const prev = bestMatchBySessionId.get(targetSession.id);
+      if (!prev || incomingTs > prev.ts) {
+        bestMatchBySessionId.set(targetSession.id, {
+          ts: incomingTs,
+          exportedAt: m.exportedAt || new Date(incomingTs).toISOString(),
+          fileName: m.fileName || '',
+          photoCount: Number.isFinite(Number(m.photoCount)) ? Number(m.photoCount) : -1
+        });
+      }
+    }
+
+    let newlyMarked = 0;
+    for (const [sessionId, best] of bestMatchBySessionId.entries()) {
+      const res = await localApi.markSessionExported(sessionId, {
+        exported_at: best.exportedAt,
+        file_name: best.fileName,
+        photo_count: best.photoCount,
+        source: 'scan',
+        onlyIfNewer: true,
+        incrementCount: false
+      });
+      if (res?.success && res.updated) {
+        newlyMarked++;
+        if (state.session && state.session.id === sessionId) {
+          state.session = { ...state.session, ...res.data };
+        }
+      }
+    }
+
+    if (newlyMarked > 0) {
+      if (typeof updateActiveSessionDisplay === 'function') updateActiveSessionDisplay();
+      if (typeof loadSessions === 'function') await loadSessions(state.session?.id || '');
+      showToast(`${newlyMarked} eerder geëxporteerde sessie${newlyMarked === 1 ? '' : 's'} herkend uit Documenten`);
+    } else if (!silent) {
+      showToast(`Scan klaar (${scannedCount} ZIP's gecontroleerd, ${bestMatchBySessionId.size} sessie${bestMatchBySessionId.size === 1 ? '' : 's'} al up-to-date)`);
+    }
+
+    return { scanned: scannedCount, matched: bestMatchBySessionId.size, newlyMarked };
+  } catch (err) {
+    if (!silent) showToast(`Scannen mislukt: ${err?.message || err}`);
+    return { scanned: 0, matched: 0, error: err?.message || String(err) };
+  }
+}
+
 async function openExportModal(options = {}) {
   const selectAllByDefault = Boolean(options && options.selectAll);
   const slider = $('export-marker-size');
@@ -38,6 +160,10 @@ async function openExportModal(options = {}) {
         exportClientSelect.value = 'all';
       }
       if ($('export-filter-search')) $('export-filter-search').value = '';
+      if ($('export-filter-status')) $('export-filter-status').value = 'all';
+
+      // Slimme standaardselectie bij bulk-export: selecteer eerst alleen niet-geëxporteerde (of gewijzigde) sessies met foto's
+      const hasUnexportedWithPhotos = sessions.some(s => (photoCounts.get(s.id) || 0) > 0 && getSessionExportStatus(s) !== 'exported');
 
       listEl.innerHTML = '';
       sessions.forEach(session => {
@@ -45,13 +171,16 @@ async function openExportModal(options = {}) {
         const date = new Date(session.updated_at || session.created_at).toLocaleDateString('nl-NL');
         const client = session.client_id ? clients.find(c => c.id === session.client_id) : null;
         const clientName = client ? client.name : '';
+        const exportStatus = getSessionExportStatus(session);
         const isChecked = selectAllByDefault
-          ? count > 0
+          ? (count > 0 && (!hasUnexportedWithPhotos || exportStatus !== 'exported'))
           : Boolean(state.session && state.session.id === session.id);
 
         const row = document.createElement('label');
-        row.className = 'export-session-row';
+        row.className = `export-session-row status-${exportStatus}`;
         row.dataset.clientId = session.client_id || '';
+        row.dataset.exportStatus = exportStatus;
+        row.dataset.photoCount = String(count);
         row.dataset.searchText = `${session.name || ''} ${session.location || ''} ${session.surveyor || ''} ${clientName}`.toLowerCase();
         const metaParts = [
           clientName || null,
@@ -62,7 +191,10 @@ async function openExportModal(options = {}) {
         row.innerHTML = `
           <input type="checkbox" class="export-session-checkbox" value="${escapeHtml(session.id)}" ${isChecked ? 'checked' : ''} />
           <div class="export-session-meta">
-            <strong>${escapeHtml(session.name || 'Naamloze sessie')}</strong>
+            <div class="export-session-title-row">
+              <strong>${escapeHtml(session.name || 'Naamloze sessie')}</strong>
+              ${renderSessionExportBadgeHtml(session)}
+            </div>
             <span>${escapeHtml(metaParts.join(' · '))}</span>
           </div>
         `;
@@ -79,14 +211,30 @@ async function openExportModal(options = {}) {
 function filterExportSessionsList() {
   const search = ($('export-filter-search')?.value || '').trim().toLowerCase();
   const clientFilter = $('export-filter-client')?.value || 'all';
+  const statusFilter = $('export-filter-status')?.value || 'all';
   document.querySelectorAll('#export-sessions-list .export-session-row').forEach(row => {
     const cid = row.dataset.clientId || '';
     const text = row.dataset.searchText || '';
+    const st = row.dataset.exportStatus || 'none';
     let visible = true;
     if (clientFilter === '__none__' && cid) visible = false;
     else if (clientFilter !== 'all' && clientFilter !== '__none__' && cid !== clientFilter) visible = false;
+    if (visible && statusFilter === 'unexported' && st === 'exported') visible = false;
+    if (visible && statusFilter === 'exported' && st !== 'exported') visible = false;
     if (visible && search && !text.includes(search)) visible = false;
     row.style.display = visible ? 'flex' : 'none';
+  });
+  updateExportSelectionSummary();
+}
+
+function selectOnlyUnexportedExportSessions() {
+  document.querySelectorAll('#export-sessions-list .export-session-row').forEach(row => {
+    const cb = row.querySelector('.export-session-checkbox');
+    if (!cb) return;
+    const isVisible = row.style.display !== 'none';
+    const st = row.dataset.exportStatus || 'none';
+    const count = Number(row.dataset.photoCount || 0);
+    cb.checked = isVisible && count > 0 && st !== 'exported';
   });
   updateExportSelectionSummary();
 }
@@ -471,6 +619,25 @@ async function exportSessions(sessionIds, options = {}) {
 
     const done = await writer.finish();
     writer = null;
+
+    // Markeer elke geëxporteerde sessie direct in IndexedDB
+    const exportedNow = new Date().toISOString();
+    const savedFileName = done?.fileName || zipFileName;
+    for (const entry of exportedEntries) {
+      try {
+        const markRes = await localApi.markSessionExported(entry.id, {
+          exported_at: exportedNow,
+          file_name: savedFileName,
+          photo_count: entry.photo_count,
+          source: 'app'
+        });
+        if (markRes?.success && state.session && state.session.id === entry.id) {
+          state.session = { ...state.session, ...markRes.data };
+        }
+      } catch {}
+    }
+    if (typeof updateActiveSessionDisplay === 'function') updateActiveSessionDisplay();
+    if (typeof loadSessions === 'function') await loadSessions(state.session?.id || '');
 
     const sizeMb = done?.sizeBytes ? ` (${(done.sizeBytes / (1024 * 1024)).toFixed(1)} MB)` : '';
     if (typeof logAppBreadcrumb === 'function') {

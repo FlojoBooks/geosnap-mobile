@@ -134,6 +134,11 @@ const localApi = {
     if (patch.type !== undefined) photo.type = patch.type;
     photo.updated_at = new Date().toISOString();
     await localPut('photos', photo);
+    const session = await localGet('sessions', photo.session_id);
+    if (session) {
+      session.updated_at = photo.updated_at;
+      await localPut('sessions', session);
+    }
     return { success: true, data: attachPhotoUrl(photo) };
   },
   async deletePhoto(photoId) {
@@ -154,6 +159,43 @@ const localApi = {
       if (patch[key] !== undefined) session[key] = patch[key];
     });
     session.updated_at = new Date().toISOString();
+    await localPut('sessions', session);
+    return { success: true, data: session };
+  },
+  async markSessionExported(sessionId, meta = {}) {
+    const session = await localGet('sessions', sessionId);
+    if (!session) return { success: false, error: 'Sessie niet gevonden' };
+    const exportedAt = meta.exported_at || new Date().toISOString();
+    // Overschrijf nooit een nieuwere exportdatum bij terugwerkende kracht scannen
+    if (meta.onlyIfNewer && session.exported_at) {
+      const existingTs = new Date(session.exported_at).getTime();
+      const incomingTs = new Date(exportedAt).getTime();
+      if (!Number.isNaN(existingTs) && !Number.isNaN(incomingTs) && existingTs >= incomingTs) {
+        return { success: true, data: session, updated: false };
+      }
+    }
+    session.exported_at = exportedAt;
+    session.export_count = Number(session.export_count || 0) + (meta.incrementCount === false ? 0 : 1);
+    if (meta.file_name !== undefined) session.last_export_file = meta.file_name;
+    if (meta.photo_count !== undefined && meta.photo_count >= 0) session.exported_photo_count = Number(meta.photo_count);
+    if (meta.source) session.export_source = meta.source;
+    // Let op: updated_at bewust NIET aanpassen, zodat exportstatus niet als "gewijzigd na export" telt
+    await localPut('sessions', session);
+    return { success: true, data: session, updated: true };
+  },
+  async setSessionExportedManual(sessionId, isExported) {
+    const session = await localGet('sessions', sessionId);
+    if (!session) return { success: false, error: 'Sessie niet gevonden' };
+    if (isExported) {
+      session.exported_at = new Date().toISOString();
+      session.export_count = Math.max(1, Number(session.export_count || 0));
+      session.export_source = 'manual';
+      if (!session.last_export_file) session.last_export_file = 'Handmatig gemarkeerd';
+    } else {
+      session.exported_at = null;
+      session.export_source = '';
+      session.last_export_file = '';
+    }
     await localPut('sessions', session);
     return { success: true, data: session };
   }

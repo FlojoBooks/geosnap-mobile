@@ -133,6 +133,7 @@ function renderFilteredSessions(selectedId = state.session?.id || '') {
   const search = ($('session-filter-search')?.value || '').trim().toLowerCase();
   const clientFilter = $('session-filter-client')?.value || 'all';
   const dateMode = $('session-filter-date')?.value || 'all';
+  const exportFilter = $('session-filter-export')?.value || 'all';
   const fromVal = $('session-filter-date-from')?.value || '';
   const toVal = $('session-filter-date-to')?.value || '';
   const sortMode = $('session-filter-sort')?.value || 'newest';
@@ -140,14 +141,18 @@ function renderFilteredSessions(selectedId = state.session?.id || '') {
   const rangeRow = $('session-filter-date-range');
   if (rangeRow) rangeRow.style.display = dateMode === 'custom' ? 'grid' : 'none';
 
-  const hasActiveFilters = Boolean(search) || clientFilter !== 'all' || dateMode !== 'all';
+  const hasActiveFilters = Boolean(search) || clientFilter !== 'all' || dateMode !== 'all' || exportFilter !== 'all';
   const resetBtn = $('btn-reset-session-filters');
   if (resetBtn) resetBtn.style.display = hasActiveFilters ? 'inline-flex' : 'none';
 
   const filtered = all.filter(session => {
     const clientName = getSessionClientName(session);
+    const expStatus = typeof getSessionExportStatus === 'function' ? getSessionExportStatus(session) : 'none';
     if (clientFilter === '__none__' && session.client_id) return false;
     if (clientFilter !== 'all' && clientFilter !== '__none__' && session.client_id !== clientFilter) return false;
+    if (exportFilter === 'unexported' && expStatus === 'exported') return false;
+    if (exportFilter === 'exported' && expStatus !== 'exported') return false;
+    if (exportFilter === 'changed' && expStatus !== 'changed') return false;
     if (!matchesSessionDateFilter(session, dateMode, fromVal, toVal)) return false;
     if (search) {
       const haystack = `${session.name || ''} ${session.location || ''} ${session.surveyor || ''} ${clientName}`.toLowerCase();
@@ -174,8 +179,11 @@ function renderFilteredSessions(selectedId = state.session?.id || '') {
 
   const countEl = $('session-filter-count');
   if (countEl) {
+    const exportedCount = all.filter(s => typeof getSessionExportStatus === 'function' && getSessionExportStatus(s) === 'exported').length;
     countEl.textContent = all.length
-      ? (hasActiveFilters ? `${filtered.length} van ${all.length} sessies` : `${all.length} sessie${all.length === 1 ? '' : 's'}`)
+      ? (hasActiveFilters
+          ? `${filtered.length} van ${all.length} sessies (${exportedCount} geëxporteerd)`
+          : `${all.length} sessie${all.length === 1 ? '' : 's'} · ${exportedCount} geëxporteerd`)
       : '';
   }
 
@@ -190,6 +198,13 @@ function renderFilteredSessions(selectedId = state.session?.id || '') {
   }
 
   filtered.forEach(session => {
+    const expStatus = typeof getSessionExportStatus === 'function' ? getSessionExportStatus(session) : 'none';
+    const badgeHtml = typeof renderSessionExportBadgeHtml === 'function' ? renderSessionExportBadgeHtml(session) : '';
+
+    const row = document.createElement('div');
+    row.className = `session-item-wrap status-${expStatus}`;
+    if (selectedId === session.id) row.classList.add('active');
+
     const item = document.createElement('button');
     item.type = 'button';
     item.className = 'session-item';
@@ -202,16 +217,54 @@ function renderFilteredSessions(selectedId = state.session?.id || '') {
       session.surveyor || null,
       date
     ].filter(Boolean);
-    item.innerHTML = `<strong>${escapeHtml(session.name)}</strong><span>${escapeHtml(metaParts.join(' · '))}</span>`;
+    item.innerHTML = `
+      <div class="session-item-head">
+        <strong>${escapeHtml(session.name)}</strong>
+        ${badgeHtml}
+      </div>
+      <span>${escapeHtml(metaParts.join(' · '))}</span>
+    `;
     item.addEventListener('click', () => openSessionById(session.id));
-    list.appendChild(item);
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = `session-export-toggle ${expStatus === 'exported' ? 'is-exported' : ''}`;
+    toggleBtn.title = expStatus === 'exported'
+      ? 'Markeer als niet geëxporteerd'
+      : 'Markeer handmatig als geëxporteerd';
+    toggleBtn.setAttribute('aria-label', toggleBtn.title);
+    toggleBtn.textContent = expStatus === 'exported' ? '✓' : '○';
+    toggleBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await toggleSessionExportedManual(session.id, expStatus !== 'exported');
+    });
+
+    row.appendChild(item);
+    row.appendChild(toggleBtn);
+    list.appendChild(row);
   });
+}
+
+async function toggleSessionExportedManual(sessionId, markExported) {
+  try {
+    const res = await localApi.setSessionExportedManual(sessionId, markExported);
+    if (!res.success) throw new Error(res.error || 'Status aanpassen mislukt');
+    if (state.session && state.session.id === sessionId) {
+      state.session = { ...state.session, ...res.data };
+      updateActiveSessionDisplay();
+    }
+    await loadSessions(state.session?.id || '');
+    showToast(markExported ? 'Sessie gemarkeerd als geëxporteerd' : 'Exportmarkering verwijderd');
+  } catch (err) {
+    showToast(err.message || 'Exportstatus wijzigen mislukt');
+  }
 }
 
 function resetSessionFilters() {
   if ($('session-filter-search')) $('session-filter-search').value = '';
   if ($('session-filter-client')) $('session-filter-client').value = 'all';
   if ($('session-filter-date')) $('session-filter-date').value = 'all';
+  if ($('session-filter-export')) $('session-filter-export').value = 'all';
   if ($('session-filter-date-from')) $('session-filter-date-from').value = '';
   if ($('session-filter-date-to')) $('session-filter-date-to').value = '';
   renderFilteredSessions();
@@ -269,7 +322,10 @@ function updateActiveSessionDisplay() {
   if (client) details.push(`Klant: ${client.name}`);
   if (state.session.surveyor) details.push(`Schouwer: ${state.session.surveyor}`);
   if (el) {
-    el.innerHTML = `${escapeHtml(parts.join(' - '))}${details.length ? `<br><span style="font-size: 0.78rem; opacity: 0.85;">${escapeHtml(details.join(' · '))}</span>` : ''}`;
+    const badgeHtml = typeof renderSessionExportBadgeHtml === 'function'
+      ? `<div style="margin-top: 6px;">${renderSessionExportBadgeHtml(state.session)}</div>`
+      : '';
+    el.innerHTML = `${escapeHtml(parts.join(' - '))}${details.length ? `<br><span style="font-size: 0.78rem; opacity: 0.85;">${escapeHtml(details.join(' · '))}</span>` : ''}${badgeHtml}`;
   }
   if (editBtn) editBtn.style.display = 'block';
 }

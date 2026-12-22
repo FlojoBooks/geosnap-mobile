@@ -61,15 +61,21 @@ function bindUI() {
   $('btn-missing-image-make').addEventListener('click', continueMissingImageWithPhoto);
   $('btn-missing-image-continue').addEventListener('click', continueMissingImageToNextCamera);
   $('btn-refresh-sessions').addEventListener('click', () => loadSessions());
+  $('btn-scan-old-exports')?.addEventListener('click', () => {
+    if (typeof scanAndSyncRetroactiveExports === 'function') scanAndSyncRetroactiveExports({ silent: false });
+  });
   $('session-filter-search')?.addEventListener('input', () => renderFilteredSessions());
   $('session-filter-client')?.addEventListener('change', () => renderFilteredSessions());
   $('session-filter-date')?.addEventListener('change', () => renderFilteredSessions());
+  $('session-filter-export')?.addEventListener('change', () => renderFilteredSessions());
   $('session-filter-date-from')?.addEventListener('change', () => renderFilteredSessions());
   $('session-filter-date-to')?.addEventListener('change', () => renderFilteredSessions());
   $('session-filter-sort')?.addEventListener('change', () => renderFilteredSessions());
   $('btn-reset-session-filters')?.addEventListener('click', resetSessionFilters);
   $('export-filter-search')?.addEventListener('input', filterExportSessionsList);
   $('export-filter-client')?.addEventListener('change', filterExportSessionsList);
+  $('export-filter-status')?.addEventListener('change', filterExportSessionsList);
+  $('btn-export-select-unexported')?.addEventListener('click', selectOnlyUnexportedExportSessions);
   $('btn-show-quote').addEventListener('click', openQuoteModal);
   $('btn-close-quote-modal').addEventListener('click', closeQuoteModal);
   $('btn-configure-quote').addEventListener('click', openConfigureModal);
@@ -287,6 +293,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     if (typeof checkStartupCrashReport === 'function') {
       checkStartupCrashReport();
+    }
+    if (typeof scanAndSyncRetroactiveExports === 'function') {
+      scanAndSyncRetroactiveExports({ silent: true });
     }
   }, 1200);
   setTimeout(() => {

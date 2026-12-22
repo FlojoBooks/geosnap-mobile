@@ -5,26 +5,40 @@ import android.net.Uri;
 import android.os.Environment;
 import android.util.Base64;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.Enumeration;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 @CapacitorPlugin(name = "NativeZip")
@@ -35,6 +49,7 @@ public class NativeZipPlugin extends Plugin {
     private File activeZipFile = null;
     private ZipOutputStream activeZos = null;
     private final Set<String> writtenEntries = new HashSet<>();
+    private final Set<String> writtenDirs = new HashSet<>();
 
     // Chunked binary entry state (for files larger than ~1.2 MB)
     private File tempEntryFile = null;
@@ -72,6 +87,25 @@ public class NativeZipPlugin extends Plugin {
         return candidate;
     }
 
+    private void ensureParentDirectories(String entryPath) throws IOException {
+        if (activeZos == null || entryPath == null) return;
+        int idx = entryPath.indexOf('/');
+        while (idx > 0) {
+            String dirPath = entryPath.substring(0, idx + 1);
+            if (!writtenDirs.contains(dirPath)) {
+                writtenDirs.add(dirPath);
+                ZipEntry dirEntry = new ZipEntry(dirPath);
+                dirEntry.setMethod(ZipEntry.STORED);
+                dirEntry.setSize(0L);
+                dirEntry.setCompressedSize(0L);
+                dirEntry.setCrc(0L);
+                activeZos.putNextEntry(dirEntry);
+                activeZos.closeEntry();
+            }
+            idx = entryPath.indexOf('/', idx + 1);
+        }
+    }
+
     private void closeTempEntrySilent() {
         if (tempEntryFos != null) {
             try { tempEntryFos.close(); } catch (Exception ignored) {}
@@ -99,6 +133,7 @@ public class NativeZipPlugin extends Plugin {
         }
         activeZipFile = null;
         writtenEntries.clear();
+        writtenDirs.clear();
     }
 
     @SuppressWarnings("deprecation")
@@ -161,6 +196,7 @@ public class NativeZipPlugin extends Plugin {
                 activeZipFile = outFile;
                 activeZos = zos;
                 writtenEntries.clear();
+                writtenDirs.clear();
 
                 JSObject ret = new JSObject();
                 ret.put("filePath", outFile.getAbsolutePath());
@@ -185,6 +221,7 @@ public class NativeZipPlugin extends Plugin {
             }
             try {
                 String uniquePath = makeUniqueEntryPath(entryPath);
+                ensureParentDirectories(uniquePath);
                 byte[] bytes = (text != null ? text : "").getBytes(StandardCharsets.UTF_8);
                 ZipEntry entry = new ZipEntry(uniquePath);
                 entry.setMethod(ZipEntry.DEFLATED);
@@ -209,6 +246,7 @@ public class NativeZipPlugin extends Plugin {
             }
             try {
                 String uniquePath = makeUniqueEntryPath(entryPath);
+                ensureParentDirectories(uniquePath);
                 byte[] bytes = Base64.decode(base64 != null ? base64 : "", Base64.DEFAULT);
                 CRC32 crc = new CRC32();
                 crc.update(bytes);
@@ -291,6 +329,7 @@ public class NativeZipPlugin extends Plugin {
                     tempEntryFos = null;
                 }
 
+                ensureParentDirectories(tempEntryPath);
                 ZipEntry entry = new ZipEntry(tempEntryPath);
                 entry.setMethod(ZipEntry.STORED);
                 entry.setSize(tempEntrySize);
@@ -332,6 +371,7 @@ public class NativeZipPlugin extends Plugin {
                 File doneFile = activeZipFile;
                 activeZipFile = null;
                 writtenEntries.clear();
+                writtenDirs.clear();
 
                 JSObject ret = new JSObject();
                 ret.put("filePath", doneFile.getAbsolutePath());
@@ -351,6 +391,155 @@ public class NativeZipPlugin extends Plugin {
         executor.execute(() -> {
             closeZipSilent(true);
             call.resolve();
+        });
+    }
+
+    private static String toIsoUtc(long millis) {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return sdf.format(new Date(millis));
+    }
+
+    private static String readZipEntryText(ZipFile zf, ZipEntry entry, int maxBytes) throws IOException {
+        try (InputStream is = zf.getInputStream(entry);
+             ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = is.read(buf)) != -1) {
+                int toWrite = Math.min(read, maxBytes - total);
+                if (toWrite > 0) {
+                    baos.write(buf, 0, toWrite);
+                    total += toWrite;
+                }
+                if (total >= maxBytes) break;
+            }
+            return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static void collectZipFiles(File dir, int depth, List<File> out, Set<String> seenPaths) {
+        if (dir == null || !dir.exists() || !dir.isDirectory() || depth > 2) return;
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File f : children) {
+            if (f.isFile() && f.getName().toLowerCase(Locale.US).endsWith(".zip")) {
+                String canon = f.getAbsolutePath();
+                if (seenPaths.add(canon)) {
+                    out.add(f);
+                }
+            } else if (f.isDirectory() && depth < 2) {
+                // Scan relevante submappen (bijv. GeoSnap-Export-*)
+                String name = f.getName().toLowerCase(Locale.US);
+                if (name.contains("geosnap") || name.contains("export") || name.contains("schouw")) {
+                    collectZipFiles(f, depth + 1, out, seenPaths);
+                }
+            }
+        }
+    }
+
+    @PluginMethod
+    @SuppressWarnings("deprecation")
+    public void scanExportedSessions(PluginCall call) {
+        Context ctx = getContext();
+        executor.execute(() -> {
+            try {
+                List<File> zipFiles = new ArrayList<>();
+                Set<String> seenPaths = new HashSet<>();
+
+                File publicDocs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
+                collectZipFiles(publicDocs, 0, zipFiles, seenPaths);
+
+                File appDocs = ctx.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
+                collectZipFiles(appDocs, 0, zipFiles, seenPaths);
+
+                JSArray matches = new JSArray();
+                int scannedZips = 0;
+
+                for (File zFile : zipFiles) {
+                    scannedZips++;
+                    String fileIso = toIsoUtc(zFile.lastModified() > 0 ? zFile.lastModified() : System.currentTimeMillis());
+                    String fileName = zFile.getName();
+                    boolean foundInZip = false;
+
+                    try (ZipFile zf = new ZipFile(zFile)) {
+                        // 1. Check overzicht.json (bulk exports)
+                        ZipEntry overviewEntry = zf.getEntry("overzicht.json");
+                        if (overviewEntry != null && !overviewEntry.isDirectory()) {
+                            try {
+                                String raw = readZipEntryText(zf, overviewEntry, 512 * 1024);
+                                JSONObject obj = new JSONObject(raw);
+                                String expDate = obj.optString("export_date", fileIso);
+                                if (expDate.isEmpty()) expDate = fileIso;
+                                JSONArray sessions = obj.optJSONArray("sessions");
+                                if (sessions != null) {
+                                    for (int i = 0; i < sessions.length(); i++) {
+                                        JSONObject s = sessions.optJSONObject(i);
+                                        if (s == null) continue;
+                                        String sid = s.optString("id", "");
+                                        String sname = s.optString("name", "");
+                                        if (!sid.isEmpty() || !sname.isEmpty()) {
+                                            JSObject m = new JSObject();
+                                            m.put("sessionId", sid);
+                                            m.put("sessionName", sname);
+                                            m.put("exportedAt", expDate);
+                                            m.put("fileName", fileName);
+                                            m.put("photoCount", s.optInt("photo_count", -1));
+                                            matches.put(m);
+                                            foundInZip = true;
+                                        }
+                                    }
+                                }
+                            } catch (Exception ignored) {}
+                        }
+
+                        // 2. Check manifest.json (root of 1-level subfolders)
+                        if (!foundInZip) {
+                            Enumeration<? extends ZipEntry> entries = zf.entries();
+                            while (entries.hasMoreElements()) {
+                                ZipEntry ze = entries.nextElement();
+                                if (ze.isDirectory()) continue;
+                                String name = ze.getName().replace('\\', '/');
+                                boolean isManifest = name.equals("manifest.json")
+                                        || (name.endsWith("/manifest.json") && name.indexOf('/') == name.lastIndexOf('/'));
+                                if (!isManifest) continue;
+
+                                try {
+                                    String raw = readZipEntryText(zf, ze, 2 * 1024 * 1024);
+                                    JSONObject obj = new JSONObject(raw);
+                                    String expDate = obj.optString("export_date", fileIso);
+                                    if (expDate.isEmpty()) expDate = fileIso;
+                                    JSONObject sess = obj.optJSONObject("session");
+                                    if (sess != null) {
+                                        String sid = sess.optString("id", "");
+                                        String sname = sess.optString("name", "");
+                                        JSONArray photosArr = obj.optJSONArray("photos");
+                                        if (!sid.isEmpty() || !sname.isEmpty()) {
+                                            JSObject m = new JSObject();
+                                            m.put("sessionId", sid);
+                                            m.put("sessionName", sname);
+                                            m.put("exportedAt", expDate);
+                                            m.put("fileName", fileName);
+                                            m.put("photoCount", photosArr != null ? photosArr.length() : -1);
+                                            matches.put(m);
+                                            foundInZip = true;
+                                        }
+                                    }
+                                } catch (Exception ignored) {}
+                            }
+                        }
+                    } catch (Exception ignored) {
+                        // Geen geldige/leesbare GeoSnap ZIP
+                    }
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("scannedZipCount", scannedZips);
+                ret.put("matches", matches);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Scannen van eerdere exports mislukt: " + e.getMessage());
+            }
         });
     }
 }
